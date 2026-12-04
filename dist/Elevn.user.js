@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Elevn – FPL assistant
 // @description  Elevn, your Fantasy Premier League assistant: squad, transfers, captain, chips, leagues, news.
-// @version      3.89.0
+// @version      3.90.0
 // @match        https://fantasy.premierleague.com/*
 // @run-at       document-idle
 // @noframes
@@ -19,7 +19,7 @@ if (window.__fplA) return; window.__fplA = 1;
 // Stand-in for the Chrome extension API (no extension id, so alerts use in-panel toasts)
 const chrome = { runtime: { sendMessage() {}, onMessage: { addListener() {} } } };
 const runFplAnalyst = async () => {
-  const ELEVN_VER = '3.89';
+  const ELEVN_VER = '3.90';
   const PID = 'fpl-analyst-root';
   const prev = document.getElementById(PID);
   if (prev) { prev.remove(); return; }
@@ -2206,11 +2206,29 @@ table.cmpt small.d{display:block;font-size:11px}
 }
 /* Daylight theme: the dark design turned light (hues kept); photos, kits, flags and the pitch keep their real colours */
 .root.th-daylight .panel{filter:invert(1) hue-rotate(180deg);background:#0d1117}
-.root.th-daylight .panel img,.root.th-daylight .panel .pitch,.root.th-daylight .panel .hpitch,.root.th-daylight .panel video,.root.th-daylight .panel .nph,.root.th-daylight .panel .logo,.root.th-daylight .bgfx{filter:invert(1) hue-rotate(180deg)}
-.root.th-daylight .panel .pph .pflag{filter:invert(1) hue-rotate(180deg) saturate(1.15)}
-.root.th-daylight .panel .pph .hbav{filter:invert(1) hue-rotate(180deg)}
-.root.th-daylight .panel .pph .hbav img{filter:none}
-.root.th-daylight .panel .pitch img,.root.th-daylight .panel .hpitch img,.root.th-daylight .panel .pph img,.root.th-daylight .panel .hbav img,.root.th-daylight .panel .nph img{filter:none}
+.root.th-daylight .bgfx{filter:invert(1) hue-rotate(180deg)}
+/* one generic rule: every image-like element counter-inverts to true colour; a media element nested in another one is left alone (already corrected by its parent) */
+.root.th-daylight .panel :is(img,video,canvas,svg.kit,svg.smini,svg.jsv,.pflag,.picon,.kitw,.hbav,.hblion,.tfl,.pitch,.hpitch,.nph,.logo){filter:invert(1) hue-rotate(180deg)}
+.root.th-daylight .panel :is(img,video,canvas,svg.kit,svg.smini,svg.jsv,.pflag,.picon,.kitw,.hbav,.hblion,.tfl,.pitch,.hpitch,.nph,.logo) :is(img,video,canvas,svg.kit,svg.smini,svg.jsv,.pflag,.picon,.kitw,.hbav,.hblion,.tfl,.pitch,.hpitch,.nph,.logo){filter:none}
+/* FE-C: 44px rule for primary controls (real box size, visual weight unchanged), Market and Head to head fit on phone */
+.root nav a,.root .seg button,.root .mbtn,.root .cta,.root .tbtn,.root .gwb,.root .ppx,.root .mkctl input,.root .cmpq input{min-width:44px;min-height:44px;box-sizing:border-box}
+.root .pseg button,.root .mkviews button{min-height:36px}
+.root .pck{width:22px;height:22px;border-radius:6px}.root .pck.on::after{left:7px;top:2.5px;width:5px;height:10px}
+.root .cseg button{min-height:26px;padding:4px 9px}
+.root table.mkt td.pl a.pn,.root table.cmpt a.pn{display:inline-block;min-width:24px;min-height:24px;line-height:24px}
+.root .tw{background:linear-gradient(90deg,#101a2c,rgba(16,26,44,0)) 0 0/24px 100% no-repeat local,linear-gradient(270deg,rgba(0,0,0,.4),rgba(0,0,0,0)) 100% 0/18px 100% no-repeat scroll}
+@media (min-width:521px){.root .top .x{min-width:44px;min-height:44px;box-sizing:border-box}}
+@media (max-width:520px){
+.root .top .x{position:relative}.root .top .x::after{content:"";position:absolute;inset:-4px}
+.root .crow,.root .clh{grid-template-columns:minmax(0,1fr) 46px 24px 96px!important}
+.root table.mkt td.pl>small.muted{display:none}
+.root table.mkt td,.root table.mkt th{padding-left:6px;padding-right:6px}
+.root table.mkt td.pl .picon.face{min-width:18px;max-width:18px;width:18px}
+.root .mt b,.root .mwt b{white-space:normal;text-overflow:clip;line-height:1.15;overflow-wrap:break-word}
+}
+/* player chart opponent labels wrap onto two lines instead of being cut to "AV..." */
+.root .pp2 .pbar .fxc{white-space:normal;text-overflow:clip;overflow:visible;line-height:1.1;text-align:center;padding:2px 1px}
+.fr{max-width:560px;margin:8px auto}.fr h3{margin:0;font-size:15px}.fr ol{list-style:none;margin:0;padding:0;display:grid;gap:12px;counter-reset:fr}.fr li{counter-increment:fr;display:grid;grid-template-columns:24px 1fr;gap:10px;align-items:start;font-size:13px;line-height:1.5;color:var(--mut)}.fr li:before{content:counter(fr);width:24px;height:24px;border-radius:50%;background:var(--acc2);color:var(--acc);font-weight:700;font-size:12px;display:grid;place-items:center}.fr li b{color:var(--fg)}
 `;
 
   R.innerHTML = `<style>${CSS}</style><div class="root">
@@ -2218,7 +2236,7 @@ table.cmpt small.d{display:block;font-size:11px}
 <div class="panel" role="dialog" aria-label="Elevn">
   <div class="bgfx" aria-hidden="true"><i class="haze"></i><i class="crowd"></i><i class="light l1"></i><i class="light l2"></i><i class="lamp lp1"></i><i class="lamp lp2"></i><i class="grass"></i><i class="glines"><svg viewBox="0 0 1000 600" preserveAspectRatio="none"><g fill="none" stroke="#fff" stroke-width="3"><rect x="40" y="20" width="920" height="560"/><path d="M500 20v560"/><circle cx="500" cy="300" r="80"/><rect x="40" y="170" width="150" height="260"/><rect x="810" y="170" width="150" height="260"/></g></svg></i><i class="blob b1"></i><i class="blob b2"></i></div>
   <div class="top">
-    <div class="brand"><svg class="logo" viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" rx="24" fill="#2b0f45"/><g fill="#45d08f"><circle cx="50" cy="16" r="5.5"/><circle cx="40" cy="30" r="5.5"/><circle cx="60" cy="30" r="5.5"/><circle cx="30" cy="44" r="5.5"/><circle cx="50" cy="44" r="5.5"/><circle cx="70" cy="44" r="5.5"/><circle cx="20" cy="58" r="5.5"/><circle cx="50" cy="58" r="5.5"/><circle cx="80" cy="58" r="5.5"/><circle cx="50" cy="72" r="5.5"/></g><circle cx="50" cy="86" r="5.5" fill="#f6c343"/></svg><div><b>Elevn <small class="ver">v${ELEVN_VER}</small></b><span id="sub">FPL assistant · enter any team ID</span></div></div><span class="gwpill2" id="gwpill" hidden></span>
+    <div class="brand"><svg class="logo" viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" rx="24" fill="#2b0f45"/><g fill="#45d08f"><circle cx="50" cy="16" r="5.5"/><circle cx="40" cy="30" r="5.5"/><circle cx="60" cy="30" r="5.5"/><circle cx="30" cy="44" r="5.5"/><circle cx="50" cy="44" r="5.5"/><circle cx="70" cy="44" r="5.5"/><circle cx="20" cy="58" r="5.5"/><circle cx="50" cy="58" r="5.5"/><circle cx="80" cy="58" r="5.5"/><circle cx="50" cy="72" r="5.5"/></g><circle cx="50" cy="86" r="5.5" fill="#f6c343"/></svg><div><b>Elevn <small class="ver">v${ELEVN_VER}</small></b><span id="sub">FPL decision intelligence · enter any team ID</span></div></div><span class="gwpill2" id="gwpill" hidden></span>
     <form id="f"><label for="tid">Team ID</label><span class="idw"><input id="tid" inputmode="numeric" autocomplete="off" placeholder="e.g. 123456"><button class="idb" id="idb" type="button" aria-label="My team and saved friends" aria-haspopup="menu" aria-expanded="false" title="My team and saved friends"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0 2c-2.7 0-8 1.3-8 4v2h16v-2c0-2.7-5.3-4-8-4zm8 0c-.3 0-.7 0-1.1.1 1.2.9 2.1 2.1 2.1 3.9v2h7v-2c0-2.7-5.3-4-8-4z" fill="currentColor"/></svg><svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></button><div class="idmenu" id="idmenu" role="menu" hidden></div></span><button class="go" type="submit">Analyse</button><button class="x tidb" id="tidb" type="button" aria-label="Change team" title="Change team"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button><button class="x rf" id="rf" type="button" title="Reload all data now" aria-label="Refresh data">⟳</button></form>
     <button class="x" id="setb" type="button" aria-label="Display settings" title="Display settings"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
     <button class="x" id="updb" type="button" aria-label="Check GitHub for a newer version" title="Check GitHub for a newer version"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M12 3v11m0 0l-4.5-4.5M12 14l4.5-4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><i class="upddot" hidden></i></button>
@@ -2227,7 +2245,7 @@ table.cmpt small.d{display:block;font-size:11px}
   </div>
   <nav id="nav"></nav>
   <div class="subnav" id="subnav" hidden></div>
-  <main id="out"><p class="muted">Enter a team ID and press Analyse. You can find it in the address bar of any team's Points page: /entry/<b>123456</b>/event/…</p></main>
+  <main id="out"><div class="card fr" id="fr"><div class="th"><h3>Welcome to Elevn</h3><button class="lnk2" type="button" id="frx">Skip</button></div><ol><li><span><b>What it is.</b> Clear numbers for your FPL decisions. You make the call.</span></li><li><span><b>Find your team ID.</b> On the FPL site open Points: the number after /entry/ is your ID (in the app: FPL site &gt; Points). Type it above, then press Analyse.</span></li><li><span><b>Private.</b> Everything stays on this device.</span></li></ol></div></main>
   <div class="wipe" id="wipe" aria-hidden="true"><i class="w3"></i><i class="w1"></i><i class="w2"></i></div>
   <div class="toasts" id="toasts" aria-live="polite"></div>
   <div class="qa" id="qa" hidden><div class="qascrim" id="qascrim"></div><div class="qabar" id="qabar" role="menu" aria-label="Player actions"></div></div>
@@ -2247,6 +2265,7 @@ table.cmpt small.d{display:block;font-size:11px}
   const saveUI = () => { try { localStorage.setItem(UI_KEY, JSON.stringify(UI)); } catch (e) {} };
   document.addEventListener('visibilitychange', () => { const r = R.querySelector('.root'); if (r) r.classList.toggle('paused', document.hidden); });
   const out = $('#out');
+  out.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('#frx')) { const f = out.querySelector('#fr'); if (f) f.remove(); } });
   applyUI();
   const close = () => { host.remove(); document.removeEventListener('keydown', onKey); };
   const onKey = (e) => { if (e.key === 'Escape') close(); };
@@ -2282,6 +2301,8 @@ ${(() => { const k = oddsKey(), o = ODDS || oddsLoadCache(); const agoT = (t) =>
   return `<div class="setrow"><div><b>Free bookmaker odds</b><small>Used when no key is saved below.</small></div><div class="seg" role="radiogroup">${[['on', 'On'], ['off', 'Off']].map(([v, l]) => `<button type="button" role="radio" aria-checked="${(oddsFreeOn() ? 'on' : 'off') === v}" class="${(oddsFreeOn() ? 'on' : 'off') === v ? 'on' : ''}" data-oddsfree="${v}">${l}</button>`).join('')}</div></div>
 <div class="setrow col"><div><b>Bookmaker odds</b><small>Shows betting-market win, draw and goals odds next to matches as context. They are not used in projections: in our accuracy lab the odds blend scored lower than the model alone. Free odds from one bookmaker load automatically on every device. For an average of many bookmakers, add your own free key from the-odds-api.com (about 2–4 requests a day). The key stays on this device and is not included in the transfer code below.</small></div>
 <div class="xrow"><input id="odds-key" type="password" autocomplete="off" spellcheck="false" placeholder="${k ? 'Key saved · paste a new one to replace it' : 'Paste your API key'}" aria-label="The Odds API key"><button type="button" class="mbtn" data-odds="save">Save</button>${k ? '<button type="button" class="mbtn ghost" data-odds="test">Refresh now</button><button type="button" class="mbtn ghost" data-odds="del">Remove</button>' : ''}</div><small class="oddst">${st}</small></div>`; })()}
+<div class="setrow"><div><b>Hide my name and ID</b><small>${privForced() ? 'On because demo mode is set.' : 'Shows "My team" in the headers instead of your name and team ID. Handy for screenshots.'}</small></div><div class="seg" role="radiogroup">${[['on', 'On'], ['off', 'Off']].map(([v, l]) => `<button type="button" role="radio" aria-checked="${(privOn() ? 'on' : 'off') === v}" class="${(privOn() ? 'on' : 'off') === v ? 'on' : ''}" data-priv="${v}"${privForced() ? ' disabled' : ''}>${l}</button>`).join('')}</div></div>
+<div class="setrow"><div><b>Report a problem</b><small>Opens GitHub in a new tab. Nothing is sent from the app. Don't include your team ID.</small></div><a class="mbtn" href="https://github.com/Ragxonal/elevn/issues/new" target="_blank" rel="noopener noreferrer">Report a problem</a></div>
 <div class="setrow"><div><b>Version</b><small>You have v${ELEVN_VER}. New versions are published on GitHub.</small></div><button type="button" class="mbtn" data-updchk>Check for update</button></div>
 <div class="setrow col"><div><b>How the numbers are built</b><small>Three separate layers. Only the first two produce numbers.</small></div><div class="mdl"><div><b>1 · Projection engine</b>Expected points per player per match from measured data only: expected goals and assists per 90 (shrunk toward position averages), minutes reliability and how often he has started lately, a Poisson goals model from each team's attack and defence strength by venue, set pieces, and availability (FPL flags and injury news).</div><div><b>2 · Decision optimiser</b>Turns projections into choices with constraints: squad solver (budget, 3-per-club, formation), transfer gain minus hits, chip timing, captain = highest expected points.</div><div class="l3"><b>3 · Crowd context (not an input)</b>Ownership, captaincy share and effective ownership. Shown so you can test scenarios (protect a lead, chase a rival). It never changes a projection or the default captain and transfers. Prices are the one exception: FPL moves prices on transfer counts, so the price predictor reads them.</div></div></div>
 <div class="setrow col"><div><b>Move your plan to another device</b><small>Planned transfers, chips, saved teams and settings. Copy the code here, paste it on the other phone or computer.</small></div>
@@ -2291,6 +2312,7 @@ ${(() => { const k = oddsKey(), o = ODDS || oddsLoadCache(); const agoT = (t) =>
     sb.onclick = (ev) => { const uc = ev.target.closest('[data-updchk]'); if (uc) { ev.stopPropagation(); updNow(uc); return; }
       const u = ev.target.closest('[data-ui]'); if (u) { const [k, v] = u.dataset.ui.split(':'); UI[k] = v; saveUI(); applyUI(); paint(); ev.stopPropagation(); return; }
       const ofb = ev.target.closest('[data-oddsfree]'); if (ofb) { ev.stopPropagation(); try { localStorage.setItem(ODDS_FREE, ofb.dataset.oddsfree); localStorage.removeItem(ODDS_CACHE); } catch (e) {} ODDS = null; paint(); const v2 = $('#tid').value.trim(); fetchOdds(true).then(() => { paint(); if (v2) run(+v2, { quiet: true }); }); return; }
+      const pvb = ev.target.closest('[data-priv]'); if (pvb) { ev.stopPropagation(); try { localStorage.setItem('elevnPrivacy', pvb.dataset.priv); } catch (e) {} privApply(); paint(); try { paintIdMenu(); if (LASTA) render(LASTA); } catch (e) {} return; }
       const fmb = ev.target.closest('[data-fm]'); if (fmb) { ev.stopPropagation(); try { localStorage.setItem(FMK, fmb.dataset.fm); } catch (e) {} paint(); return; }
       const fb = ev.target.closest('[data-fast]'); if (fb) { ev.stopPropagation(); try { localStorage.setItem(FASTK, fb.dataset.fast); } catch (e) {} if (fb.dataset.fast === 'on' && LASTA) { clearTimeout(FASTT); FASTT = null; fastTick(); } else { clearTimeout(FASTT); FASTT = null; } paint(); if (LASTA) { LASTA.live = LASTA.gwCmp && LASTA.gwCmp.liveC ? liveScore(LASTA.cur, LASTA.gwCmp) : LASTA.live; if (LASTA.live) fastApply(LASTA, LASTA.live); paintLiveNow(LASTA); } return; }
       const od = ev.target.closest('[data-odds]'); if (od) { ev.stopPropagation(); const act = od.dataset.odds;
@@ -2327,13 +2349,25 @@ ${(() => { const k = oddsKey(), o = ODDS || oddsLoadCache(); const agoT = (t) =>
     return null;
   };
   const fplHdr = (u) => { const t = /^(https:\/\/fantasy\.premierleague\.com)?\/api\//.test(u) ? fplToken() : null; return t ? { 'X-API-Authorization': 'Bearer ' + t } : {}; };
+  const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+  // v3.90: 12 s timeout, one retry after a short pause for network errors, timeouts and 5xx; never retry 4xx
   const J = async (u) => {
     if (FAST && cacheOk()) { try { const m = await (await caches.open(CKEY)).match(u); if (m) return m.json(); } catch (e) {} }
-    const r = await fetch(u, { credentials: 'include', cache: 'no-store', headers: fplHdr(u) });
+    let r;
+    for (let at = 0; ; at++) {
+      try { r = await withTimeout(fetch(u, { credentials: 'include', cache: 'no-store', headers: fplHdr(u) }), 12000); } catch (e) { if (at) throw e; await new Promise((k) => setTimeout(k, 800)); continue; }
+      if (r.status >= 500 && !at) { await new Promise((k) => setTimeout(k, 800)); continue; }
+      break;
+    }
     if (!r.ok) throw new Error(`${u} returned HTTP ${r.status}`);
     if (cacheOk() && !/\/api\/(me|my-team)\//.test(u)) { try { const c = r.clone(); caches.open(CKEY).then((k) => k.put(u, c)).catch(() => {}); } catch (e) {} }
     return r.json();
   };
+  // v3.90: privacy mode hides the manager name and team ID in the headers. Setting 'Hide my name and ID', or ?elevnDemo=1 / localStorage elevnDemo for screenshots.
+  const privForced = () => { try { return /[?&]elevnDemo=1/.test(location.search) || !!localStorage.getItem('elevnDemo'); } catch (e) { return false; } };
+  const privOn = () => { try { return privForced() || localStorage.getItem('elevnPrivacy') === 'on'; } catch (e) { return false; } };
+  const privApply = () => { try { R.querySelector('.root').classList.toggle('priv', privOn()); } catch (e) {} };
+  try { const ps = document.createElement('style'); ps.textContent = '.priv #tid{-webkit-text-security:disc}'; R.appendChild(ps); privApply(); } catch (e) {}
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const f1 = (n) => (Math.round(n * 10) / 10).toFixed(1);
   const money = (n) => '£' + (n / 10).toFixed(1) + 'm';
@@ -2483,7 +2517,8 @@ ${o.sp ? `<span class="jsp">${o.sp}</span>` : ''}<div class="jname" title="${esc
   function paintIdMenu() {
     const m = $('#idmenu'); if (!m) return;
     const cur = LASTA ? LASTA.id : null, curNm = LASTA ? LASTA.entry.name : '';
-    const row = (id, nm, sub, me) => `<div class="idr${id === cur ? ' on' : ''}"><button type="button" role="menuitem" class="idgo" data-idgo="${id}">${me ? '<i class="idme">★</i>' : `<i class="idav">${esc((nm || '?').trim().charAt(0).toUpperCase())}</i>`}<span><b>${esc(nm || 'Team ' + id)}</b><small>${sub ? esc(sub) + ' · ' : ''}ID ${id}</small></span></button>${me ? '' : `<button type="button" class="iddel" data-iddel="${id}" aria-label="Remove ${esc(nm || id)}" title="Remove">×</button>`}</div>`;
+    const PV = privOn();
+    const row = (id, nm, sub, me) => { if (PV) { nm = me ? 'My team' : 'Saved team'; sub = me ? 'Home team' : ''; } return `<div class="idr${id === cur ? ' on' : ''}"><button type="button" role="menuitem" class="idgo" data-idgo="${id}">${me ? '<i class="idme">★</i>' : `<i class="idav">${esc((nm || '?').trim().charAt(0).toUpperCase())}</i>`}<span><b>${esc(nm || 'Team ' + id)}</b><small>${sub ? esc(sub) + (PV ? '' : ' · ') : ''}${PV ? '' : 'ID ' + id}</small></span></button>${me ? '' : `<button type="button" class="iddel" data-iddel="${id}" aria-label="Remove ${esc(nm || id)}" title="Remove">×</button>`}</div>`; };
     const isFr = cur && FRIENDS.some((f) => +f.id === cur);
     m.innerHTML = `<div class="idh">My team</div>${MYID ? row(MYID, MYNAME, 'Home team', true) : '<p class="idn">Analyse your own team ID first: it becomes your Home team.</p>'}
 <div class="idh">Friends &amp; rivals <span>${FRIENDS.length}</span></div>${FRIENDS.length ? FRIENDS.map((f) => row(+f.id, f.name, f.mgr, false)).join('') : '<p class="idn">No saved IDs yet. Open a friend\'s team, then save it here.</p>'}
@@ -2584,7 +2619,6 @@ ${cur && cur !== MYID ? `<div class="idact">${isFr ? '' : `<button type="button"
       const j = JSON.parse(txt); if (!j || !j.f) return; j.got = Date.now(); localStorage.setItem(LABCAL_K, JSON.stringify(j)); } catch (e) {} }
   setTimeout(() => { try { labCalRefresh(); } catch (e) {} }, 1500);
   const readFeed = (url) => { const d = directText(); return d ? withTimeout(d(url), 13000).then((x) => { const its = parseFeed(x); if (!its.length) throw new Error('empty'); return its; }).catch(() => viaRss2json(url)) : viaRss2json(url); };
-  const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
   async function fetchNews(gw) {
     const FEEDS = feedsFor(gw);
     const res = await Promise.allSettled(FEEDS.map(([kind, src, url]) => readFeed(url).then((its) => { return its.map((it) => ({ kind, src, title: it.title || '', link: it.link || '', img: newsImg(it), date: new Date((it.pubDate || '').replace(' ', 'T') + 'Z'), text: ((it.title || '') + ' ' + (it.description || it.content || '')).replace(/<[^>]+>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ') })); })));
@@ -2737,10 +2771,13 @@ ${cur && cur !== MYID ? `<div class="idact">${isFr ? '' : `<button type="button"
   const INCIDENT = { test: (s) => INCIDENT_RE.test(benign(s)) };
   const GOODNEWS = /\b(back in training|returns?|returned|fit again|fit to|available|boost|recovered|back from injury|cleared|in contention|hat-?trick|brace|scores?|scored|starts?|starting|recalled|in the (starting )?(xi|line-?up)|named in|nailed)\b/i;
 
-  $('#f').onsubmit = (e) => {
+  $('#f').onsubmit = async (e) => {
     e.preventDefault();
-    const v = $('#tid').value.trim();
+    const v = $('#tid').value.trim(), oldId = (() => { try { return localStorage.getItem('fplAnalystId') || ''; } catch (er) { return ''; } })();
     if (!/^\d+$/.test(v)) { out.innerHTML = '<div class="err">A team ID is a number, for example 123456.</div>'; return; }
+    // v3.90: check the team exists before saving it, so a typo never replaces the saved ID
+    try { await J(`/api/entry/${v}/`); }
+    catch (er) { const nf = /HTTP 4\d\d/.test(er.message); out.innerHTML = `<div class="err">${nf ? 'Team not found. Check the number on your Points page.' : "Can't reach FPL right now. Your saved team is unchanged. Try again in a moment."}</div>`; if (oldId) $('#tid').value = oldId; return; }
     try { localStorage.setItem('fplAnalystId', v); } catch (er) {}
     run(+v);
   };
@@ -4966,7 +5003,7 @@ ${danger.length ? `<div class="rvd"><small>Their extra players</small>${danger.m
     const rankTxt = (l) => lgRank(A, l);
     const rankOld = (l) => { if (l.kind === 'cup') { const m = (l.matches || [])[0]; if (!m) return l.status && l.status.qualification_event ? `<small class="muted">Starts after GW${l.status.qualification_event}</small>` : '<small class="muted">Not started</small>'; const w = m.winner; return `<small class="muted">GW${m.event}</small> ${!w ? '<span class="pill p-wait">To play</span>' : w === A.id ? '<span class="pill p-core">Won</span>' : '<span class="pill p-sell">Out</span>'}`; }
       const d = l.last && l.rank ? l.last - l.rank : 0; return `${l.rank && l.rank <= 5 ? TOPI[l.rank] + ' ' : ''}<b>${l.rank ? l.rank.toLocaleString() : '–'}</b>${d ? ` <span class="${d > 0 ? 'up' : 'dn'}">${d > 0 ? '▲' : '▼'}${Math.abs(d).toLocaleString()}</span>` : ''}`; };
-    return `<div class="th"><h3>Leagues &amp; cups</h3><span class="muted">${lg.length} for ID ${A.id}</span></div>
+    return `<div class="th"><h3>Leagues &amp; cups</h3><span class="muted">${lg.length}${privOn() ? '' : ' for ID ' + A.id}</span></div>
 ${(() => { if (!lg.length) return '<p class="muted">Not in any league or cup.</p>'; const row = (l) => `<button type="button" class="hlr${l.pub ? ' pub' : ''}" ${can ? `data-lgopen="${l.key}"` : 'disabled'} title="${can ? 'Open the live table' : ''}"><span class="lt t-${l.kind}">${tag[l.kind]}</span><span class="ln">${esc(l.name)}</span><span class="lr">${rankTxt(l)}</span></button>`;
       const ord = lg.slice().sort((a, b) => (a.kind === 'cup' && a.pending) - (b.kind === 'cup' && b.pending)); const top = ord.slice(0, 5), rest = ord.slice(5);
       return `<div class="hlist">${top.map(row).join('')}</div>${rest.length ? `<details class="hlmore"><summary>Show all ${lg.length}</summary><div class="hlist">${rest.map(row).join('')}</div></details>` : ''}`; })()}`;
@@ -5960,7 +5997,7 @@ ${(() => { const hb = tuneOn() ? highBeta(et) : 1, f2 = shrinkHi(fin, cs.length,
   // ---------- v3.4: open any manager (mini-league row) and fill the Team ID ----------
   async function openTeam(id, name) {
     const inp = $('#tid'); if (inp) inp.value = String(id);
-    toast(name ? `Opening ${name}` : 'Opening your team', `Team ID ${id}`, '');
+    toast(privOn() ? 'Opening team' : name ? `Opening ${name}` : 'Opening your team', privOn() ? '' : `Team ID ${id}`, '');
     await run(id); showView('home');
   }
   out.addEventListener('click', (ev) => {
@@ -6133,7 +6170,7 @@ ${t.c.slice(1).length ? `<div class="alt">Or: ${t.c.slice(1).map((x) => `${nm(x.
       return `<button class="chipt ${PLAN.chip === k ? 'on' : ok ? '' : 'na'}" type="button" data-chip="${k}" aria-pressed="${PLAN.chip === k}" title="${ok ? 'Plan it for GW' + g0 : 'Not available this week: preview only'}"><b>${lab}</b>${st}${best}</button>`; }).join('');
     const chipNote = free ? `<div class="chipnote"><b>${PLAN.chip === 'wildcard' ? 'Wildcard' : 'Free Hit'} squad for GW${g0}</b> built within your budget of ${money(PLAN.enter.reduce((a, x) => a + x.sell, 0) + PLAN.bank0)} (selling value + bank), every player at today's price, ${money(PLAN.chipBank || 0)} left, max 3 per club.${(() => { const k = PLAN.line.filter((x) => x.keep != null && x.keep < x.e.now_cost); return k.length ? ` <span style="color:var(--gold)">Kept at a lower selling price: ${k.map((x) => `${esc(x.e.web_name)} ${money(x.keep)}`).join(', ')}. The squad fits even if you remove and re-add them on the FPL site.</span>` : ''; })()}${PLAN.chip === 'freehit' ? ' Your normal squad returns the week after.' : ' Later weeks start from this squad.'}<br><span class="dn">Out (${PLAN.chipOut.length}):</span> ${PLAN.chipOut.map((e) => esc(e.web_name)).join(', ') || '–'}<br><span class="up">In (${PLAN.chipIn.length}):</span> ${PLAN.chipIn.map((e) => nm(e)).join(', ') || '–'}</div>` : PLAN.chip === 'bboost' ? `<div class="chipnote"><b>Bench Boost in GW${g0}:</b> your 4 bench players add ${f1(draft.slice(11).reduce((a, x) => a + P(x.e, g0), 0))} projected pts.</div>` : PLAN.chip === '3xc' ? `<div class="chipnote"><b>Triple Captain in GW${g0}:</b> ${PLAN.cap ? nm(PLAN.cap.e) : '–'} scores ×3, worth +${f1(PLAN.cap ? P(PLAN.cap.e, g0) : 0)} extra projected pts.</div>` : '';
     const H = A.html || {};
-    const TABS = [['do', 'Do this now'], ['targets', 'Targets'], ['diffs', 'Differentials'], ['chips', 'Chips']];
+    const TABS = [['do', 'Options now'], ['targets', 'Targets'], ['diffs', 'Differentials'], ['chips', 'Chips']];
     if (!TABS.some(([k]) => k === PLAN.tab)) PLAN.tab = 'do';
     let body;
     if (PLAN.tab === 'cap') body = capHtml(g0);
@@ -6387,20 +6424,20 @@ ${n ? n.hits.slice(0, 8).map((it) => `<div class="alt" style="margin-bottom:6px"
         if (used.has(m.cands[0].c.id)) continue;
         used.add(m.cands[0].c.id); picked.push(m);
       }
-      A.advN = picked.length; picked.forEach((m) => plan.push(['Transfer', `${mvH(name(m.s.e), name(m.cands[0].c))}<br><b class="up">+${f1(m.gain)} pts</b> <small class="muted">over 5 GWs · ${tm(m.cands[0].c)} · ${money(m.cands[0].c.now_cost)}</small>`, { lab: 'Make transfer', attr: `data-try="${m.s.e.id}:${m.cands[0].c.id}"` }]));
+      A.advN = picked.length; picked.forEach((m) => plan.push(['Transfer', `${mvH(name(m.s.e), name(m.cands[0].c))}<br><b class="up">+${f1(m.gain)} pts</b> <small class="muted">over 5 GWs (projected) · ${tm(m.cands[0].c)} · ${money(m.cands[0].c.now_cost)}</small>`, { lab: 'Review transfer', attr: `data-try="${m.s.e.id}:${m.cands[0].c.id}"` }]));
     } else if (good.length && A.ft === 0 && good[0].gain >= 4 + A.CONV && good[0].score >= 4 + A.CONV) {
-      A.advN = 1; A.advHit = 1; plan.push(['Transfer', `Worth a −4 hit: ${mvH(name(good[0].s.e), name(good[0].cands[0].c))} <b class="up">+${f1(good[0].gain)} pts</b> <small class="muted">over 5 GWs</small>`, { lab: 'Make transfer', attr: `data-try="${good[0].s.e.id}:${good[0].cands[0].c.id}"` }]);
+      A.advN = 1; A.advHit = 1; plan.push(['Transfer', `A −4 hit: ${mvH(name(good[0].s.e), name(good[0].cands[0].c))} gains <b class="up">+${f1(good[0].gain)} pts</b> <small class="muted">over 5 GWs (projected)</small>`, { lab: 'Review transfer', attr: `data-try="${good[0].s.e.id}:${good[0].cands[0].c.id}"` }]);
     } else {
-      A.advN = 0; plan.push(['Transfer', `No move gains ${A.CONV} pts or more over 5 GWs. <b>Roll the free transfer</b> (${Math.min(5, A.ft + 1)} next week).`, { lab: 'Open planner', attr: 'data-act="planner"' }]);
+      A.advN = 0; plan.push(['Transfer', `No move gains ${A.CONV} pts or more over 5 GWs. <b>Option: roll the free transfer</b> (${Math.min(5, A.ft + 1)} next week).`, { lab: 'Open planner', attr: 'data-act="planner"' }]);
     }
     if (caps[0]) { const p0 = P(caps[0].e, g0); const close = caps.filter((c, i) => i > 0 && P(c.e, g0) >= p0 - Math.max(0.6, p0 * 0.1));
       const haul = (c) => { try { const r = A.MODEL4.simulate([c.e.id], null, g0, { n: 5000, thr: 10 }); return r && r.ge != null ? Math.round(r.ge * 100) : null; } catch (e) { return null; } };
-      if (close.length) { const opts = [caps[0], ...close]; plan.push(['Captain', `<span title="Projections within ${f1(Math.max(0.6, p0 * 0.1))} pts of each other. The higher chance of 10+ points suits chasing rank; the higher projection suits protecting it.">Close call: ${opts.map((c) => { const h = haul(c); return `<b>${name(c.e)}</b> <small class="muted">${f1(P(c.e, g0))}${h != null ? ` · ${h}% 10+` : ''}</small>`; }).join(' / ')}</span>`, { lab: 'Set armband', attr: 'data-act="bestxi"' }]); }
-      else plan.push(['Captain', `<b>${name(caps[0].e)}</b> <small class="muted">${f1(p0)} pts projected</small>${caps[1] ? ` · vice <b>${name(caps[1].e)}</b>` : ''}`, { lab: 'Set armband', attr: 'data-act="bestxi"' }]); }
+      if (close.length) { const opts = [caps[0], ...close]; plan.push(['Captain', `<span title="Projections within ${f1(Math.max(0.6, p0 * 0.1))} pts of each other. The higher chance of 10+ points suits chasing rank; the higher projection suits protecting it.">Close call: ${opts.map((c) => { const h = haul(c); return `<b>${name(c.e)}</b> <small class="muted">${f1(P(c.e, g0))}${h != null ? ` · ${h}% 10+` : ''}</small>`; }).join(' / ')}</span>`, { lab: 'Review captain', attr: 'data-act="bestxi"' }]); }
+      else plan.push(['Captain', `<b>${name(caps[0].e)}</b> <small class="muted">${f1(p0)} pts projected</small>${caps[1] ? ` · vice <b>${name(caps[1].e)}</b>` : ''}`, { lab: 'Review captain', attr: 'data-act="bestxi"' }]); }
     const currentXI = new Set(A.picks.filter((p) => p.position <= 11).map((p) => p.element));
     const ins = now.xi.filter((s) => !currentXI.has(s.e.id));
     const outs = A.picks.filter((p) => p.position <= 11 && !now.xi.some((s) => s.e.id === p.element)).map((p) => A.E[p.element]);
-    if (ins.length) plan.push(['Lineup', `Start ${ins.map((s) => `<b>${name(s.e)}</b>`).join(', ')}, bench ${outs.map((e) => `<b>${name(e)}</b>`).join(', ')}`, { lab: 'Best 11 players', attr: 'data-act="bestxi"' }]);
+    if (ins.length) plan.push(['Lineup', `Option: start ${ins.map((s) => `<b>${name(s.e)}</b>`).join(', ')}, bench ${outs.map((e) => `<b>${name(e)}</b>`).join(', ')}`, { lab: 'Review best 11', attr: 'data-act="bestxi"' }]);
     else plan.push(['Lineup', 'Your starting XI is already the projected best XI.', { lab: 'View lineup', attr: 'data-act="planner"' }]);
     const newsBad = sq.filter((s) => A.NM[s.e.id] && A.NM[s.e.id].signal === 'neg');
     if (false && newsBad.length) plan.push(['News', `Reports raise doubts over ${newsBad.map((s) => `<b>${name(s.e)}</b>`).join(', ')}. Check press conferences before the deadline.`, { lab: 'Read news', attr: 'data-view="news"' }]);
@@ -6409,15 +6446,15 @@ ${n ? n.hits.slice(0, 8).map((it) => `<div class="alt" style="margin-bottom:6px"
     chipPlans.filter((c) => !c.locked && c.best && c.c.name !== 'wildcard').forEach((c) => {
       const nowGw = c.best.g === g0;
       const lastCall = c.c.stop_event - g0 <= 2;
-      if (nowGw || lastCall) plan.push(['Chip', `${nowGw ? 'Play' : 'Plan'} <b>${CHIP[c.c.name] || c.c.name}</b> in GW${c.best.g} <small class="muted">expires after GW${c.c.stop_event}</small>`, { lab: nowGw ? 'Try chip' : 'Plan chip', attr: `data-act="chip:${c.c.name}"` }]);
+      if (nowGw || lastCall) plan.push(['Chip', `Option: ${nowGw ? 'play' : 'plan'} <b>${CHIP[c.c.name] || c.c.name}</b> in GW${c.best.g} <small class="muted">expires after GW${c.c.stop_event}</small>`, { lab: nowGw ? 'Try chip' : 'Plan chip', attr: `data-act="chip:${c.c.name}"` }]);
     });
     const wc = chipPlans.find((c) => c.c.name === 'wildcard' && !c.locked);
-    if (wc && A.sellCount >= 4) plan.push(['Chip', `${A.sellCount} players need replacing. A <b>Wildcard</b> is worth considering.`, { lab: 'Build wildcard', attr: 'data-act="chip:wildcard"' }]);
+    if (wc && A.sellCount >= 4) plan.push(['Chip', `${A.sellCount} players need replacing. A <b>Wildcard</b> is an option.`, { lab: 'Build wildcard', attr: 'data-act="chip:wildcard"' }]);
     const falling = sq.filter((s) => { const o = priceOutlook(s.e); return o && o.d === 'down'; });
     const sellNow = falling.filter((s) => good.some((m) => m.s === s));
-    if (falling.length) plan.push(['Prices', `${falling.map((s) => `${name(s.e)} <small class="muted">${priceOutlook(s.e).lv}</small>`).join(', ')}: price may drop tonight${sellNow.length ? '. You plan to sell ' + sellNow.map((s) => name(s.e)).join(', ') + ', so do it before the drop.' : ''}`, { lab: 'See squad', attr: 'data-view="squad"' }]);
+    if (falling.length) plan.push(['Prices', `${falling.map((s) => `${name(s.e)} <small class="muted">${priceOutlook(s.e).lv}</small>`).join(', ')}: price may drop tonight${sellNow.length ? '. You plan to sell ' + sellNow.map((s) => name(s.e)).join(', ') + ', so selling before the drop avoids it.' : ''}`, { lab: 'See squad', attr: 'data-view="squad"' }]);
     const rising = good.map((m) => m.cands[0] && m.cands[0].c).filter((c) => { const o = c && priceOutlook(c); return o && o.d === 'up'; });
-    if (rising.length) plan.push(['Prices', `${rising.map((c) => name(c)).join(', ')} may rise £0.1m tonight. If you're buying, buy before the deadline-day rush.`, { lab: 'Open planner', attr: 'data-act="planner"' }]);
+    if (rising.length) plan.push(['Prices', `${rising.map((c) => name(c)).join(', ')} may rise £0.1m tonight. If you're buying, waiting past the deadline may cost £0.1m more.`, { lab: 'Open planner', attr: 'data-act="planner"' }]);
 
     const rankMove = hc.length > 1 ? hc[hc.length - 2].overall_rank - last.overall_rank : 0;
 
@@ -6580,18 +6617,18 @@ ${urgent.length || knownXI.length ? '<p class="note" style="margin:6px 0 0">Re-c
     const curNow = (A.picks || []).reduce((a, q) => a + (q.position <= 11 && A.E[q.element] ? P(A.E[q.element], g0) * (q.is_captain ? 2 : 1) : 0), 0);
     const rmv = hc.length > 1 ? hc[hc.length - 2].overall_rank - last.overall_rank : 0;
     const homeHtml = `<section class="s home" id="s-home">
-${MYID && MYID !== A.id ? `<div class="viewing"><span>Viewing <b>${esc(entry.name)}</b> · ${esc(entry.player_first_name)} ${esc(entry.player_last_name)} · ID ${A.id}</span><button class="try" type="button" data-back="1">Back to my team</button></div>` : ''}
+${MYID && MYID !== A.id ? `<div class="viewing"><span>${privOn() ? 'Viewing another team' : `Viewing <b>${esc(entry.name)}</b> · ${esc(entry.player_first_name)} ${esc(entry.player_last_name)} · ID ${A.id}`}</span><button class="try" type="button" data-back="1">Back to my team</button></div>` : ''}
 ${(() => { const rg = REGION[entry.player_region_id], code = rg ? rg[0] : '', ini = (entry.name || '?').replace(/[^\p{L}\p{N} ]/gu, '').split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 3).toUpperCase() || '?';
   return `<div class="pph hbn${rg ? ' fl' : ''}${code === 'eg' ? ' egy' : ''}"${rg ? ` style="--flagb:url('${flagPng(code)}')"` : ''}>${rg ? `<i class="pflag l" aria-hidden="true"></i><i class="pflag r" aria-hidden="true"></i><i class="pflag c wv" aria-hidden="true">${code === 'eg' ? FLAGW : FLAGW2}</i><i class="pflag t" aria-hidden="true"></i>` : ''}
 <div class="hbav" aria-hidden="true"><i class="hblion"></i>${rg ? `<img class="hbfl" src="https://flagcdn.com/w80/${code}.png" alt="">` : ''}</div>
-<div class="hbtx"><small class="eyebrow">${nxt ? `Next: GW${g0}` : 'Season complete'}</small><h2>${esc(entry.name)}</h2><span class="hbsub">${esc(entry.player_first_name)} ${esc(entry.player_last_name)}${rg ? ' · ' + esc(entry.player_region_name || rg[1]) : ''} · ID ${A.id}</span></div>
+<div class="hbtx"><small class="eyebrow">${nxt ? `Next: GW${g0}` : 'Season complete'}</small><h2>${privOn() ? 'My team' : esc(entry.name)}</h2><span class="hbsub">${privOn() ? 'Name and ID hidden' : `${esc(entry.player_first_name)} ${esc(entry.player_last_name)}${rg ? ' · ' + esc(entry.player_region_name || rg[1]) : ''} · ID ${A.id}`}</span></div>
 <div class="hbkp"><div><small>Overall rank</small><b>${(entry.summary_overall_rank || 0).toLocaleString()}</b></div><div><small>Points</small><b>${entry.summary_overall_points}</b></div></div></div>`; })()}
 <div class="hero hero2"><div class="hl deadline-head"><small class="eyebrow">${nxt ? `GW${g0} DEADLINE` : 'SEASON COMPLETE'}</small></div>
 <div class="herok"><div><small>Total points</small><b data-count="${entry.summary_overall_points}">${entry.summary_overall_points}</b><span class="hs2">${last && last.event ? `GW${last.event}: ${last.points} pts` : ''}</span></div><div><small>Overall rank</small><b data-count="${entry.summary_overall_rank || 0}">${(entry.summary_overall_rank || 0).toLocaleString()}</b><span class="hs2 ${rmv > 0 ? 'up' : rmv < 0 ? 'dn' : ''}">${rmv > 0 ? '▲' : rmv < 0 ? '▼' : '–'} ${Math.abs(rmv).toLocaleString()} places</span></div><div title="Best 11 from your current 15 with the advised captain, before any transfer. Your lineup as it is set in FPL: ${f1(curNow)}."><small>Projected GW${g0}</small><b>${f1(proj)}</b><span class="hs2">${caps[0] ? 'Best 11 · captain ' + esc(caps[0].e.web_name) : 'Best 11'}${Math.abs(curNow - proj) > 0.05 ? ` · as set: ${f1(curNow)}` : ''}</span></div><div><small>Bank</small><b>${money(A.bank)}</b><span class="hs2">to spend</span></div><div title="${A.ftExact ? 'Taken from your FPL account.' : 'Estimated from this manager’s transfer history. Log in to FPL as this manager for the exact number.'}"><small>Free transfers</small><b>${A.ft}</b><span class="hs2"><i class="fttag${A.ftExact ? ' ok' : ''}">${A.ftExact ? 'Confirmed' : 'Estimated'}</i> extra ones cost 4 pts each${A.ftExact ? '' : !meId ? `<a class="ftlog" href="https://fantasy.premierleague.com/" title="Not logged in to FPL here. Log in on the FPL site in this browser or app, then come back and press refresh.">Log in to FPL for your exact team</a>` : +meId !== +A.id ? `<span class="ftlog" title="Logged in to FPL as another manager (ID ${+meId}).">Logged in as a different manager</span>` : ''}</span></div></div></div>
 ${A.live && (A.live.live || !A.cur.finished) ? `<button class="livestrip" type="button" data-view="live"><span id="livebar" class="lsx">${liveBar(A.live)}</span></button>` : ''}
 <div class="hgrid">
 ${alerts.length ? `<div class="card hc alc">${alertsHtml}</div>` : `<div class="dlstrip" role="status"><b>✓ Deadline check: all clear</b><span>No injury flags on your players and no worrying news or leaks in the last 72 hours · re-check with ⟳ before the deadline</span></div>`}
-<div class="card hc do"><div class="th"><h3>Do this now</h3><span class="muted">${plan.length} action${plan.length === 1 ? '' : 's'} for GW${g0}</span></div>
+<div class="card hc do"><div class="th"><h3>Your options now</h3><span class="muted">${plan.length} option${plan.length === 1 ? '' : 's'} for GW${g0}</span></div>
 <div class="arows">${plan.slice(0, 3).map(([t, h, a], i) => `<div class="arow t-${t.toLowerCase()}${i === 0 && t === 'Transfer' && a && /data-try/.test(a.attr) ? ' feat' : ''}"><span class="tag">${t}</span><span class="atx">${h}</span>${a ? `<button class="cta" type="button" ${a.attr}>${a.lab}</button>` : ''}</div>`).join('')}</div>
 ${plan.length > 3 ? `<details class="more"><summary>${plan.length - 3} more</summary><div class="arows">${plan.slice(3).map(([t, h, a]) => `<div class="arow t-${t.toLowerCase()}"><span class="tag">${t}</span><span class="atx">${h}</span>${a ? `<button class="cta" type="button" ${a.attr}>${a.lab}</button>` : ''}</div>`).join('')}${A.diffs && A.diffs[0] ? `<div class="arow t-diff"><span class="tag">Differential</span><span class="atx"><b>${name(A.diffs[0].e)}</b> <small class="muted">${T[A.diffs[0].e.team].short_name} · ${money(A.diffs[0].e.now_cost)} · ${A.diffs[0].e.selected_by_percent}% owned</small></span><button class="cta" type="button" data-quick="${A.diffs[0].e.id}">Bring in</button></div>` : ''}</div></details>` : ''}</div>
 <div class="card hc lgc" id="hl-box">${homeLeagues(A)}</div>
@@ -6602,12 +6639,12 @@ ${seasonChart}<p class="muted fine">Click a bar to open that week's team.</p></d
 </div>
 </section>`;
     const doRow = ([t, h, a], i) => `<div class="arow t-${t.toLowerCase()}${i === 0 && t === 'Transfer' && a && /data-try/.test(a.attr) ? ' feat' : ''}"><span class="tag">${t}</span><span class="atx">${h}</span>${a ? `<button class="cta" type="button" ${a.attr}>${a.lab}</button>` : ''}</div>`;
-    const doNow = `<p class="note tn">${plan.length} action${plan.length === 1 ? '' : 's'} for GW${g0}, most important first</p><div class="arows dotab">${plan.map(doRow).join('')}${A.diffs && A.diffs[0] ? doRow(['Differential', `<b>${name(A.diffs[0].e)}</b> <small class="muted">${T[A.diffs[0].e.team].short_name} · ${money(A.diffs[0].e.now_cost)} · ${A.diffs[0].e.selected_by_percent}% owned</small>`, { attr: `data-quick="${A.diffs[0].e.id}"`, lab: 'Bring in' }]) : ''}</div>`;
+    const doNow = `<p class="note tn">${plan.length} option${plan.length === 1 ? '' : 's'} for GW${g0}, most important first</p><div class="arows dotab">${plan.map(doRow).join('')}${A.diffs && A.diffs[0] ? doRow(['Differential', `<b>${name(A.diffs[0].e)}</b> <small class="muted">${T[A.diffs[0].e.team].short_name} · ${money(A.diffs[0].e.now_cost)} · ${A.diffs[0].e.selected_by_percent}% owned</small>`, { attr: `data-quick="${A.diffs[0].e.id}"`, lab: 'Review' }]) : ''}</div>`;
     A.html = { moveCards, diffCards, chipCards, doNow };
     const gp = R.getElementById('gwpill'); if (gp) { const tickGw = () => { const ms = nxt ? new Date(nxt.deadline_time) - Date.now() : 0; const d = Math.floor(ms / 864e5), h = Math.floor(ms % 864e5 / 36e5), m = Math.floor(ms % 36e5 / 6e4); gp.innerHTML = nxt ? `<b>GW${g0}</b> <span class="cdt">${ms > 0 ? cdTxt(ms).replace(ms >= 864e5 ? / (\d\dm \d\ds)$/ : / (\d\ds)$/, '<i class="cs"> $1</i>') : 'deadline passed'}</span>` : 'Season complete'; gp.classList.toggle('hot', ms > 0 && ms < 864e5); }; tickGw(); gp.hidden = false; clearInterval(window.__fplGwT); window.__fplGwT = setInterval(() => { if (!document.getElementById(PID)) return clearInterval(window.__fplGwT); tickGw(); R.querySelectorAll('[data-dl]').forEach((x) => { const ms = +x.dataset.dl - Date.now(); x.textContent = ms > 0 ? cdTxt(ms) + ' left' : 'Deadline passed'; x.classList.toggle('dn', ms < 864e5); }); }, 1000); }
     try { const cap = caps[0] && caps[0].e; const k = cap && JST[T[cap.team].short_name]; const rt = R.querySelector('.root'); if (k && rt) { rt.style.setProperty('--c1', k[0]); rt.style.setProperty('--c2', k[3] && k[3] !== k[0] ? k[3] : k[1]); } } catch (e) {}
     try { const rt0 = R.querySelector('.root'); if (rt0) { rt0.classList.add('has-team'); rt0.classList.remove('showf'); } } catch (e) {}
-    $('#sub').textContent = `${entry.name} · ${entry.player_first_name} ${entry.player_last_name} · live data ${A.loadedAt.toLocaleTimeString()}${A.live && A.live.live ? ' · live points refresh every 15 seconds' : ''}`;
+    $('#sub').textContent = `${privOn() ? 'My team' : `${entry.name} · ${entry.player_first_name} ${entry.player_last_name}`} · live data ${A.loadedAt.toLocaleTimeString()}${A.live && A.live.live ? ' · live points refresh every 15 seconds' : ''}`;
 
     out.innerHTML = `${homeHtml}
 ${(() => { NEWSC = {}; const h = liveSection(A); SCORES = Object.assign({}, SCORES, NEWSC); return h; })()}

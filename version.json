@@ -1,10 +1,10 @@
 {
-  "version": "3.89",
+  "version": "3.90",
   "date": "2026-12-04",
-  "notes": "Captain advice: high-end correction fitted per position, so inflated defender and midfielder projections no longer top the captain list",
+  "notes": "First-run welcome, options-not-orders wording, team ID check, Hide my name, Daylight photo fix, phone Market fix, bigger tap targets, Android security and reminder fix",
   "files": {
-    "apk": "dist/Elevn-Android-v3-89.apk",
-    "zip": "dist/Elevn-Chrome-v3-89.zip",
+    "apk": "dist/Elevn-Android-v3-90.apk",
+    "zip": "dist/Elevn-Chrome-v3-90.zip",
     "userscript": "dist/Elevn.user.js"
   }
 }
