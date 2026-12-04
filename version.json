@@ -1,10 +1,10 @@
 {
-  "version": "3.90",
+  "version": "3.91",
   "date": "2026-12-04",
-  "notes": "First-run welcome, options-not-orders wording, team ID check, Hide my name, Daylight photo fix, phone Market fix, bigger tap targets, Android security and reminder fix",
+  "notes": "Free Hit squad stays in its week; beIN channel numbers on match day; bookmaker odds removed; replay tests the shipped app; signed learning loop (off until proven over 6 weeks).",
   "files": {
-    "apk": "dist/Elevn-Android-v3-90.apk",
-    "zip": "dist/Elevn-Chrome-v3-90.zip",
+    "apk": "dist/Elevn-Android-v3-91.apk",
+    "zip": "dist/Elevn-Chrome-v3-91.zip",
     "userscript": "dist/Elevn.user.js"
   }
 }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Elevn – FPL assistant
 // @description  Elevn, your Fantasy Premier League assistant: squad, transfers, captain, chips, leagues, news.
-// @version      3.90.0
+// @version      3.91.0
 // @match        https://fantasy.premierleague.com/*
 // @run-at       document-idle
 // @noframes
@@ -19,7 +19,7 @@ if (window.__fplA) return; window.__fplA = 1;
 // Stand-in for the Chrome extension API (no extension id, so alerts use in-panel toasts)
 const chrome = { runtime: { sendMessage() {}, onMessage: { addListener() {} } } };
 const runFplAnalyst = async () => {
-  const ELEVN_VER = '3.90';
+  const ELEVN_VER = '3.91';
   const PID = 'fpl-analyst-root';
   const prev = document.getElementById(PID);
   if (prev) { prev.remove(); return; }
@@ -2295,12 +2295,7 @@ ${hasAndroid() ? `<div class="setrow"><div><b>Deadline reminders</b><small>Phone
 <div class="setrow"><div><b>Price drop warnings</b><small>90 minutes before the midnight (UK) price update, if FPL projects one of your players to drop</small></div>${aSeg('prices')}</div>
 <p class="muted fine">Add the Elevn widget from your home screen's widget list to see your points, rank and the next deadline.</p>` : ''}
 <div class="setrow"><div><b>Fast live feed</b><small>During matches, also reads free live score feeds (no key) and shows goals, assists and cards before FPL counts them, marked ⚡</small></div><div class="seg" role="radiogroup">${[['on', 'On'], ['off', 'Off']].map(([v, l]) => `<button type="button" role="radio" aria-checked="${(fastOn() ? 'on' : 'off') === v}" class="${(fastOn() ? 'on' : 'off') === v ? 'on' : ''}" data-fast="${v}">${l}</button>`).join('')}</div></div>
-<div class="setrow"><div><b>FotMob (main live source)</b><small>The fastest feed in our tests (about 74 s ahead of FPL on goals). Drives the live clock, scorers and added time. If it stops, the Premier League match centre takes over (it also has assists), then ESPN.</small></div><div class="seg" role="radiogroup">${[['on', 'On'], ['off', 'Off']].map(([v, l]) => `<button type="button" role="radio" aria-checked="${(fmOn() ? 'on' : 'off') === v}" class="${(fmOn() ? 'on' : 'off') === v ? 'on' : ''}" data-fm="${v}"${fastOn() ? '' : ' disabled'}>${l}</button>`).join('')}</div></div>
-${(() => { const k = oddsKey(), o = ODDS || oddsLoadCache(); const agoT = (t) => { const m = Math.round((Date.now() - t) / 6e4); return m < 60 ? m + ' min ago' : Math.round(m / 60) + 'h ago'; };
-  const st = !k ? (!oddsFreeOn() ? 'Off. No market odds shown.' : o && o.free && o.ok ? `On (free odds) · ${o.events.length} matches priced · updated ${agoT(o.at)}` : 'On (free odds). They load the next time you press Analyse.') : o && o.err && (!o.ok || o.errAt > o.at) ? `<span class="dn">Couldn't read odds: ${esc(o.err)}</span>` : o && o.ok ? `On · ${o.events.length} matches priced · updated ${agoT(o.at)}${o.left != null ? ` · ${esc(String(o.left))} requests left this month` : ''}` : 'Key saved. Odds load the next time you press Analyse.';
-  return `<div class="setrow"><div><b>Free bookmaker odds</b><small>Used when no key is saved below.</small></div><div class="seg" role="radiogroup">${[['on', 'On'], ['off', 'Off']].map(([v, l]) => `<button type="button" role="radio" aria-checked="${(oddsFreeOn() ? 'on' : 'off') === v}" class="${(oddsFreeOn() ? 'on' : 'off') === v ? 'on' : ''}" data-oddsfree="${v}">${l}</button>`).join('')}</div></div>
-<div class="setrow col"><div><b>Bookmaker odds</b><small>Shows betting-market win, draw and goals odds next to matches as context. They are not used in projections: in our accuracy lab the odds blend scored lower than the model alone. Free odds from one bookmaker load automatically on every device. For an average of many bookmakers, add your own free key from the-odds-api.com (about 2–4 requests a day). The key stays on this device and is not included in the transfer code below.</small></div>
-<div class="xrow"><input id="odds-key" type="password" autocomplete="off" spellcheck="false" placeholder="${k ? 'Key saved · paste a new one to replace it' : 'Paste your API key'}" aria-label="The Odds API key"><button type="button" class="mbtn" data-odds="save">Save</button>${k ? '<button type="button" class="mbtn ghost" data-odds="test">Refresh now</button><button type="button" class="mbtn ghost" data-odds="del">Remove</button>' : ''}</div><small class="oddst">${st}</small></div>`; })()}
+<div class="setrow"><div><b>Fast live feed</b><small>The fastest feed in our tests (about 74 s ahead of FPL on goals). Drives the live clock, scorers and added time. If it stops, the Premier League match centre takes over (it also has assists), then a backup feed.</small></div><div class="seg" role="radiogroup">${[['on', 'On'], ['off', 'Off']].map(([v, l]) => `<button type="button" role="radio" aria-checked="${(fmOn() ? 'on' : 'off') === v}" class="${(fmOn() ? 'on' : 'off') === v ? 'on' : ''}" data-fm="${v}"${fastOn() ? '' : ' disabled'}>${l}</button>`).join('')}</div></div>
 <div class="setrow"><div><b>Hide my name and ID</b><small>${privForced() ? 'On because demo mode is set.' : 'Shows "My team" in the headers instead of your name and team ID. Handy for screenshots.'}</small></div><div class="seg" role="radiogroup">${[['on', 'On'], ['off', 'Off']].map(([v, l]) => `<button type="button" role="radio" aria-checked="${(privOn() ? 'on' : 'off') === v}" class="${(privOn() ? 'on' : 'off') === v ? 'on' : ''}" data-priv="${v}"${privForced() ? ' disabled' : ''}>${l}</button>`).join('')}</div></div>
 <div class="setrow"><div><b>Report a problem</b><small>Opens GitHub in a new tab. Nothing is sent from the app. Don't include your team ID.</small></div><a class="mbtn" href="https://github.com/Ragxonal/elevn/issues/new" target="_blank" rel="noopener noreferrer">Report a problem</a></div>
 <div class="setrow"><div><b>Version</b><small>You have v${ELEVN_VER}. New versions are published on GitHub.</small></div><button type="button" class="mbtn" data-updchk>Check for update</button></div>
@@ -2311,14 +2306,9 @@ ${(() => { const k = oddsKey(), o = ODDS || oddsLoadCache(); const agoT = (t) =>
     paint(); sheet.hidden = false;
     sb.onclick = (ev) => { const uc = ev.target.closest('[data-updchk]'); if (uc) { ev.stopPropagation(); updNow(uc); return; }
       const u = ev.target.closest('[data-ui]'); if (u) { const [k, v] = u.dataset.ui.split(':'); UI[k] = v; saveUI(); applyUI(); paint(); ev.stopPropagation(); return; }
-      const ofb = ev.target.closest('[data-oddsfree]'); if (ofb) { ev.stopPropagation(); try { localStorage.setItem(ODDS_FREE, ofb.dataset.oddsfree); localStorage.removeItem(ODDS_CACHE); } catch (e) {} ODDS = null; paint(); const v2 = $('#tid').value.trim(); fetchOdds(true).then(() => { paint(); if (v2) run(+v2, { quiet: true }); }); return; }
       const pvb = ev.target.closest('[data-priv]'); if (pvb) { ev.stopPropagation(); try { localStorage.setItem('elevnPrivacy', pvb.dataset.priv); } catch (e) {} privApply(); paint(); try { paintIdMenu(); if (LASTA) render(LASTA); } catch (e) {} return; }
       const fmb = ev.target.closest('[data-fm]'); if (fmb) { ev.stopPropagation(); try { localStorage.setItem(FMK, fmb.dataset.fm); } catch (e) {} paint(); return; }
       const fb = ev.target.closest('[data-fast]'); if (fb) { ev.stopPropagation(); try { localStorage.setItem(FASTK, fb.dataset.fast); } catch (e) {} if (fb.dataset.fast === 'on' && LASTA) { clearTimeout(FASTT); FASTT = null; fastTick(); } else { clearTimeout(FASTT); FASTT = null; } paint(); if (LASTA) { LASTA.live = LASTA.gwCmp && LASTA.gwCmp.liveC ? liveScore(LASTA.cur, LASTA.gwCmp) : LASTA.live; if (LASTA.live) fastApply(LASTA, LASTA.live); paintLiveNow(LASTA); } return; }
-      const od = ev.target.closest('[data-odds]'); if (od) { ev.stopPropagation(); const act = od.dataset.odds;
-        if (act === 'save') { const v = (sb.querySelector('#odds-key').value || '').trim(); if (!/^[A-Za-z0-9]{16,64}$/.test(v)) { toast('That key doesn\'t look right', 'Copy the API key from your the-odds-api.com account page.', 'bad'); return; } try { localStorage.setItem(ODDS_KEY, v); localStorage.removeItem(ODDS_CACHE); } catch (e) {} ODDS = null; od.disabled = true; fetchOdds(true).then(() => { paint(); if (ODDS && ODDS.ok && !ODDS.err) { toast('Odds on', `${ODDS.events.length} matches priced. Re-analysing…`, 'good'); const v2 = $('#tid').value.trim(); if (v2) run(+v2, { quiet: true }); } else toast('Couldn\'t read odds', (ODDS && ODDS.err) || 'Check the key', 'bad'); }); return; }
-        if (act === 'test') { od.disabled = true; fetchOdds(true).then(() => { paint(); const v2 = $('#tid').value.trim(); if (v2 && ODDS && ODDS.ok) run(+v2, { quiet: true }); }); return; }
-        if (act === 'del') { try { localStorage.removeItem(ODDS_KEY); localStorage.removeItem(ODDS_CACHE); } catch (e) {} ODDS = null; paint(); toast('Odds off', 'Market odds hidden. Projections are unchanged.', 'good'); const v2 = $('#tid').value.trim(); if (v2) run(+v2, { quiet: true }); return; } }
       const alp = ev.target.closest('[data-alp]'); if (alp) { const [k, v] = alp.dataset.alp.split(':'); try { localStorage.setItem('elevnAl_' + k, v); } catch (e) {} if (hasAndroid()) { try { FPLAndroid.setPref(k, v); } catch (e) {} } paint(); ev.stopPropagation(); return; }
       const ap = ev.target.closest('[data-ap]'); if (ap) { const [k, v] = ap.dataset.ap.split(':'); try { FPLAndroid.setPref(k, v); } catch (e) {} if (LASTA) androidSync(LASTA); paint(); ev.stopPropagation(); return; }
       const ta = sb.querySelector('#xcode');
@@ -2610,13 +2600,29 @@ ${cur && cur !== MYID ? `<div class="idact">${isFr ? '' : `<button type="button"
   //     measured by the lab (projected vs real points of the teams it tracks). Read once a day, kept on this device, and used
   //     only once the lab marks them "active" (confirmed by a scored gameweek). Each factor is limited to -15% / +15%.
   const LABCAL_K = 'elevnLabCal', LABCAL_URL = 'https://raw.githubusercontent.com/Ragxonal/elevn/main/lab/calib.json';
-  const labCalGet = () => { try { const j = JSON.parse(localStorage.getItem(LABCAL_K) || 'null'); if (!j || !j.f) return null;
+  const labCalGet = () => { try { const j = JSON.parse(localStorage.getItem(LABCAL_K) || 'null'); if (!j || !j.f || j.v === 2) return null; // v2 files (even if they carry an 'f') only go through the signed path below
     const f = {}; [1, 2, 3, 4].forEach((t) => { const v = +j.f[t]; f[t] = Number.isFinite(v) ? Math.max(0.85, Math.min(1.15, v)) : 1; });
     return { f, active: j.active === true, gws: (Array.isArray(j.gws) ? j.gws : []).map(Number).filter(Number.isFinite), n: +j.n || 0, got: +j.got || 0 }; } catch (e) { return null; } };
-  async function labCalRefresh() { const c = labCalGet(); if (c && c.got && Date.now() - c.got < 864e5) return;
-    try { let txt; try { const r = await withTimeout(fetch(LABCAL_URL + '?t=' + Math.floor(Date.now() / 36e5), { credentials: 'omit', cache: 'no-store' }), 8000); if (!r.ok) throw new Error('HTTP ' + r.status); txt = await r.text(); }
-      catch (e) { const d = directText(); if (!d) throw e; txt = await withTimeout(d(LABCAL_URL), 9000); }
-      const j = JSON.parse(txt); if (!j || !j.f) return; j.got = Date.now(); localStorage.setItem(LABCAL_K, JSON.stringify(j)); } catch (e) {} }
+  // v3.91: calib.json v2 (learning loop) is signed: calib.json.sig = base64 Ed25519 signature over the exact file bytes.
+  //     The file is applied only when the signature verifies against LABCAL_PUB (WebCrypto). No key yet ('PENDING'), no Ed25519
+  //     in this browser, a missing or bad signature all mean "unverified": nothing is corrected, KPIs may still be shown as such.
+  //     v1 files (per-position 'f') keep their old behaviour above, unchanged.
+  const LABCAL_PUB = 'J8B20ig4DNie6mEOxOc0lCj4MvPYOV53B8DO+q5V2/E=', LABCAL_SIG_URL = LABCAL_URL + '.sig';
+  const b64u8 = (x) => Uint8Array.from(atob(String(x).trim()), (c) => c.charCodeAt(0));
+  async function labVerify(txt, sig) { try { if (LABCAL_PUB === 'PENDING' || !sig || !(window.crypto && crypto.subtle)) return false;
+    const key = await crypto.subtle.importKey('raw', b64u8(LABCAL_PUB), { name: 'Ed25519' }, false, ['verify']);
+    return (await crypto.subtle.verify({ name: 'Ed25519' }, key, b64u8(sig), new TextEncoder().encode(txt))) === true; } catch (e) { return false; } }
+  // The v2 file as the model may use it. 'on' = verified AND active AND not in lab-raw mode (Tune-up is checked by the caller).
+  // localStorage 'elevnLabRaw' = '1' is the lab hook: snapshots then show raw projections so fits never compound.
+  const labCal2Get = () => { try { const j = JSON.parse(localStorage.getItem(LABCAL_K) || 'null'); if (!j || j.v !== 2) return null;
+    let raw = false; try { raw = localStorage.getItem('elevnLabRaw') === '1'; } catch (e) {} const ok = j.verified === true, active = j.active === true;
+    return { ok, active, raw, on: ok && active && !raw, pos: j.pos || {}, ha: j.ha || {}, hi: Array.isArray(j.hi) ? j.hi : [], min: (j.min && j.min.players) || {}, gate: j.gate || null, kpi: j.kpi || {}, gws: (Array.isArray(j.gws) ? j.gws : []).map(Number).filter(Number.isFinite), n: +j.n || 0, note: String(j.note || '') }; } catch (e) { return null; } };
+  const labFetch = async (url) => { try { const r = await withTimeout(fetch(url + '?t=' + Math.floor(Date.now() / 36e5), { credentials: 'omit', cache: 'no-store' }), 8000); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.text(); }
+    catch (e) { const d = directText(); if (!d) throw e; return await withTimeout(d(url), 9000); } };
+  async function labCalRefresh() { let c0 = null; try { c0 = JSON.parse(localStorage.getItem(LABCAL_K) || 'null'); } catch (e) {} if (c0 && c0.got && Date.now() - c0.got < 864e5) return;
+    try { const txt = await labFetch(LABCAL_URL); const j = JSON.parse(txt); if (!j) return;
+      if (j.v === 2) { let sig = ''; try { sig = await labFetch(LABCAL_SIG_URL); } catch (e) {} j.verified = await labVerify(txt, sig); } else if (!j.f) return;
+      j.got = Date.now(); localStorage.setItem(LABCAL_K, JSON.stringify(j)); } catch (e) {} }
   setTimeout(() => { try { labCalRefresh(); } catch (e) {} }, 1500);
   const readFeed = (url) => { const d = directText(); return d ? withTimeout(d(url), 13000).then((x) => { const its = parseFeed(x); if (!its.length) throw new Error('empty'); return its; }).catch(() => viaRss2json(url)) : viaRss2json(url); };
   async function fetchNews(gw) {
@@ -2636,6 +2642,8 @@ ${cur && cur !== MYID ? `<div class="idact">${isFr ? '' : `<button type="button"
   // them 50/50 with its own expected goals for those matches. The key is stored only on this device.
   const ODDS_KEY = 'elevnOddsKey', ODDS_CACHE = 'elevnOddsCache', ODDS_W = 0.5;
   let ODDS = null;
+  // v3.91: bookmaker odds are removed from the app (not used in projections, no lab gain). Clear any saved key and cache.
+  try { ['elevnOddsKey', 'elevnOddsCache', 'elevnOddsFree'].forEach((k) => localStorage.removeItem(k)); } catch (e) {}
   const oddsKey = () => { try { return (localStorage.getItem(ODDS_KEY) || '').trim(); } catch (e) { return ''; } };
   const ODDS_ALIAS = { 'brighton and hove albion': 'brighton', 'wolverhampton wanderers': 'wolves', 'tottenham hotspur': 'spurs', 'nottingham forest': "nott'm forest", 'manchester city': 'man city', 'manchester united': 'man utd', 'afc bournemouth': 'bournemouth', 'west ham united': 'west ham', 'newcastle united': 'newcastle', 'leeds united': 'leeds', 'leicester city': 'leicester', 'ipswich town': 'ipswich', 'hull city': 'hull', 'coventry city': 'coventry', 'sheffield united': 'sheffield utd', 'luton town': 'luton', 'norwich city': 'norwich', 'stoke city': 'stoke', 'cardiff city': 'cardiff', 'swansea city': 'swansea', 'west bromwich albion': 'west brom', 'queens park rangers': 'qpr' };
   const oddsTeam = (name) => { if (!BS) return null; const n = String(name || '').toLowerCase().trim(); const a = ODDS_ALIAS[n] || n; const strip = (x) => x.replace(/\b(fc|afc)\b/g, '').replace(/[^a-z']/g, ''); const t = BS.teams.find((x) => x.name.toLowerCase() === a || strip(x.name.toLowerCase()) === strip(a) || strip(x.name.toLowerCase()) === strip(n)); return t ? t.id : null; };
@@ -3005,8 +3013,8 @@ ${cur && cur !== MYID ? `<div class="idact">${isFr ? '' : `<button type="button"
   // Defenders and midfielders projected high came in well under (forwards close to projected), and one factor for
   // everyone never changed the order, so a defender kept being picked as captain. Per position it can, and in the
   // GW6-12 replay of 23 real squads (fitted only on earlier weeks) the captain pick rose from 4.3 to 4.9 pts a week.
-  function highBeta(et) { const be = et && ACC && ACC.binsEt && ACC.binsEt[et], nb = (xs) => xs.reduce((a, b) => a + (b.pj > 3 ? b.n : 0), 0);
-    const bs = be && nb(be) >= 60 ? be : (ACC && ACC.bins) || [], K = 3, need = bs === be ? 60 : 100; let num = 0, den = 0, n = 0; bs.forEach((b) => { if (b.pj <= K) return; num += b.n * (b.pj - K) * (b.ac - K); den += b.n * (b.pj - K) * (b.pj - K); n += b.n; });
+  function highBeta(et, A) { if (A === undefined) A = ACC; const be = et && A && A.binsEt && A.binsEt[et], nb = (xs) => xs.reduce((a, b) => a + (b.pj > 3 ? b.n : 0), 0);
+    const bs = be && nb(be) >= 60 ? be : (A && A.bins) || [], K = 3, need = bs === be ? 60 : 100; let num = 0, den = 0, n = 0; bs.forEach((b) => { if (b.pj <= K) return; num += b.n * (b.pj - K) * (b.ac - K); den += b.n * (b.pj - K) * (b.pj - K); n += b.n; });
     if (n < need || den <= 0) return 1; const v = Math.max(0.6, Math.min(1, num / den)); return v >= 0.97 ? 1 : Math.round(v * 100) / 100; }
   const shrinkHi = (v, nf, hb) => { if (hb >= 1 || !nf) return v; const per = v / nf; return per > 3 ? nf * (3 + (per - 3) * hb) : v; };
   async function runAccuracy(onProgress) {
@@ -3020,6 +3028,26 @@ ${cur && cur !== MYID ? `<div class="idact">${isFr ? '' : `<button type="button"
     const phi = (z) => { const t = 1 / (1 + 0.2316419 * Math.abs(z)), d = 0.3989423 * Math.exp(-z * z / 2); const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274)))); return z > 0 ? 1 - p : p; };
     const K90 = 5;
     const rows = []; let capOurs = 0, capForm = 0, capBest = 0;
+    // v3.90 (M1): rebuild the SHIPPED projection (0.75 x MODEL4 + 0.25 x formula, calibration, high-end factor) for each replay
+    // week using only data from before that week's deadline. Not rebuildable without leakage (so left out, and the replay assumes
+    // everyone is available): FPL's injury/chance flags and news, penalty/set-piece taker lists, and the lab's real-squad factors.
+    const gcPenR = (l) => { let s = 0, p = Math.exp(-l); for (let k = 1; k <= 10; k++) { p *= l / k; if (k >= 2) s += Math.floor(k / 2) * p; } return s; };
+    const m4Teams = (g) => {
+      const R = FX.filter((f) => f.event && f.event < g && f.finished && f.team_h_score != null), le = Math.max(1, ...R.map((f) => f.event)), wo = (f) => Math.pow(0.5, (le - f.event) / 8);
+      let sH = 0, sA = 0, sW = 0; R.forEach((f) => { const w = wo(f); sH += w * f.team_h_score; sA += w * f.team_a_score; sW += w; });
+      const muH = sW ? sH / sW : 1.5, muA = sW ? sA / sW : 1.2, nu = (x) => (Number.isFinite(+x) ? +x : 0), T = BS.teams;
+      const sAt = (t) => (nu(t.strength_attack_home) + nu(t.strength_attack_away)) / 2, sDf = (t) => (nu(t.strength_defence_home) + nu(t.strength_defence_away)) / 2, sOv = (t) => (nu(t.strength_overall_home) + nu(t.strength_overall_away)) / 2;
+      const useAD = T.every((t) => sAt(t) > 0 && sDf(t) > 0), useOv = T.every((t) => sOv(t) > 0), mA = useAD ? T.reduce((a, t) => a + sAt(t), 0) / T.length : 1, mD = useAD ? T.reduce((a, t) => a + sDf(t), 0) / T.length : 1, mO = useOv ? T.reduce((a, t) => a + sOv(t), 0) / T.length : 0;
+      const ATT = {}, DEF = {}, A0 = {}, D0 = {}; T.forEach((t) => { A0[t.id] = useAD ? Math.pow(sAt(t) / mA, 2.5) : useOv ? Math.pow(1.15, sOv(t) - mO) : 1; D0[t.id] = useAD ? Math.pow(mD / sDf(t), 2.5) : useOv ? Math.pow(1.15, mO - sOv(t)) : 1; ATT[t.id] = A0[t.id]; DEF[t.id] = D0[t.id]; });
+      for (let it = 0; it < 25; it++) { const na = {}, da = {}, nd = {}, dd = {}; T.forEach((t) => { na[t.id] = 4 * A0[t.id]; da[t.id] = 4; nd[t.id] = 4 * D0[t.id]; dd[t.id] = 4; });
+        R.forEach((f) => { const w = wo(f), h = f.team_h, a = f.team_a; na[h] += w * f.team_h_score; da[h] += w * muH * DEF[a]; na[a] += w * f.team_a_score; da[a] += w * muA * DEF[h]; nd[h] += w * f.team_a_score; dd[h] += w * muA * ATT[a]; nd[a] += w * f.team_h_score; dd[a] += w * muH * ATT[h]; });
+        let ma = 0, md = 0; T.forEach((t) => { ATT[t.id] = na[t.id] / da[t.id]; DEF[t.id] = nd[t.id] / dd[t.id]; ma += ATT[t.id]; md += DEF[t.id]; }); ma /= T.length; md /= T.length; T.forEach((t) => { ATT[t.id] /= ma; DEF[t.id] /= md; }); }
+      return { ATT, DEF, muH, muA, muAvg: (muH + muA) / 2 };
+    };
+    const HB_BIN = [0, 1, 2, 3, 4, 5, 6, 8, 99], mkAcc = () => ({ all: HB_BIN.slice(0, -1).map((lo, i) => ({ lo, hi: HB_BIN[i + 1], n: 0, pj: 0, ac: 0 })), et: [1, 2, 3, 4].map(() => HB_BIN.slice(0, -1).map((lo, i) => ({ lo, hi: HB_BIN[i + 1], n: 0, pj: 0, ac: 0 }))) });
+    const accAdd = (A, x) => { const f = (arr) => { const b = arr.find((q) => x.pm >= q.lo && x.pm < q.hi); if (b) { b.n++; b.pj += x.pm; b.ac += x.actual; } }; f(A.all); f(A.et[x.et - 1]); };
+    const accOut = (A) => { const m = (b) => ({ lo: b.lo, hi: b.hi, n: b.n, pj: b.pj / b.n, ac: b.ac / b.n }), binsEt = {}; [1, 2, 3, 4].forEach((t) => (binsEt[t] = A.et[t - 1].filter((b) => b.n >= 5).map(m))); return { binsEt, bins: A.all.filter((b) => b.n >= 10).map(m) }; };
+    const shipLog = [], hbAcc = mkAcc(), shipRows = [];
     const errs = { model: [], fpl: [], form: [], ppg: [] };
     const myId = (LASTA && LASTA.id) || CURID; const myPicks = {}; const cal = { 1: [0, 0], 2: [0, 0], 3: [0, 0], 4: [0, 0] };
     if (myId) await Promise.all(tests.map((g) => J(`/api/entry/${myId}/event/${g}/picks/`).then((x) => (myPicks[g] = x)).catch(() => null)));
@@ -3027,8 +3055,8 @@ ${cur && cur !== MYID ? `<div class="idact">${isFr ? '' : `<button type="button"
     tests.forEach((g, ti) => {
       // cumulative stats before g
       const prev = done.filter((x) => x < g);
-      const st = {}; E.forEach((e) => (st[e.id] = { m: 0, p: 0, xgi: 0, dc: 0, cs: 0, hasDc: false, last: [] }));
-      prev.forEach((x) => { const L = lives[x]; if (!L) return; E.forEach((e) => { const r = L[e.id]; const S = st[e.id]; const m = r ? r.minutes || 0 : 0; S.m += m; if (r) { S.p += r.total_points || 0; S.xgi += +r.expected_goal_involvements || 0; if (r.defensive_contribution != null) { S.dc += +r.defensive_contribution || 0; S.hasDc = true; } S.cs += r.clean_sheets || 0; } S.last.push({ g: x, m, p: r ? r.total_points || 0 : 0 }); }); });
+      const st = {}; E.forEach((e) => (st[e.id] = { m: 0, p: 0, xgi: 0, xg: 0, xa: 0, bon: 0, sv: 0, dc: 0, cs: 0, hasDc: false, last: [] }));
+      prev.forEach((x) => { const L = lives[x]; if (!L) return; E.forEach((e) => { const r = L[e.id]; const S = st[e.id]; const m = r ? r.minutes || 0 : 0; S.m += m; if (r) { S.p += r.total_points || 0; S.xgi += +r.expected_goal_involvements || 0; S.xg += +r.expected_goals || 0; S.xa += +r.expected_assists || 0; S.bon += r.bonus || 0; S.sv += r.saves || 0; if (r.defensive_contribution != null) { S.dc += +r.defensive_contribution || 0; S.hasDc = true; } S.cs += r.clean_sheets || 0; } S.last.push({ g: x, m, p: r ? r.total_points || 0 : 0 }); }); });
       // league table before g
       const tb = {}; BS.teams.forEach((t) => (tb[t.id] = { id: t.id, P: 0, Pts: 0, GD: 0 }));
       FX.filter((f) => f.event && f.event < g && f.finished && f.team_h_score != null).forEach((f) => { const h = tb[f.team_h], a = tb[f.team_a]; h.P++; a.P++; h.GD += f.team_h_score - f.team_a_score; a.GD += f.team_a_score - f.team_h_score; if (f.team_h_score > f.team_a_score) h.Pts += 3; else if (f.team_h_score < f.team_a_score) a.Pts += 3; else { h.Pts++; a.Pts++; } });
@@ -3038,6 +3066,8 @@ ${cur && cur !== MYID ? `<div class="idact">${isFr ? '' : `<button type="button"
       const reg = E.filter((e) => st[e.id].m >= 450);
       const prior = [0, 1, 2, 3, 4].map((et) => { if (!et) return null; const xs = reg.filter((e) => e.element_type === et); const n90 = xs.reduce((a, e) => a + st[e.id].m, 0) / 90 || 1; return { xgi: xs.reduce((a, e) => a + st[e.id].xgi, 0) / n90, pts: xs.reduce((a, e) => a + st[e.id].p, 0) / n90, dc: xs.reduce((a, e) => a + st[e.id].dc, 0) / n90 }; });
       const L = lives[g]; const preds = [];
+      const MT = m4Teams(g), pa = (et, f) => { const xs = reg.filter((e) => e.element_type === et), m = xs.reduce((a, e) => a + st[e.id].m, 0); return m ? xs.reduce((a, e) => a + f(st[e.id]), 0) / (m / 90) : 0; };
+      const PXg = [0, 1, 2, 3, 4].map((et) => et ? { xg: pa(et, (S) => S.xg), xa: pa(et, (S) => S.xa), bon: pa(et, (S) => S.bon), sv: pa(et, (S) => S.sv) } : null);
       E.forEach((e) => {
         const S = st[e.id]; if (S.m < 90) return; const et = e.element_type;
         const tg = teamGamesBefore(e.team) || 1, share = Math.min(1, S.m / (90 * tg));
@@ -3055,9 +3085,17 @@ ${cur && cur !== MYID ? `<div class="idact">${isFr ? '' : `<button type="button"
         const base = MODEL.wF * form + MODEL.wP * pts90 * r + MODEL.wU * under;
         const fxs = FX.filter((f) => f.event === g && (f.team_h === e.team || f.team_a === e.team));
         const mult = (w) => fxs.reduce((a, f) => { const home = f.team_h === e.team; const o = home ? f.team_a : f.team_h; const fdr = home ? f.team_h_difficulty : f.team_a_difficulty; const tblD = 1 + (4 * (nT - tb[o].pos)) / (nT - 1); const diff = (1 - w) * fdr + w * tblD; return a + (1 + (3 - diff) * 0.13 + (home ? 0.03 : -0.03)); }, 0);
+        // shipped MODEL4 raw points for this match week (same maths as the app's component model, everyone assumed available)
+        let m4v = 0; { const st5 = S.last.slice(-5); let ng = 0, ns = 0, mm = 0; st5.forEach((x) => { const n = gp(e.team, x.g); if (!n) return; ng += n; mm += x.m; ns += x.m >= 60 * n ? n : x.m >= 60 ? 1 : 0; });
+          const shr0 = Math.min(1, S.m / (90 * Math.max(1, tb[e.team].P))), s5 = ng ? ns / ng : null, l5m = ng ? mm / (90 * ng) : shr0, mix = s5 == null ? shr0 : 0.45 * l5m + 0.25 * shr0 + 0.3 * s5;
+          const m0 = Math.max(0.08, Math.min(1, mix / (s5 != null && s5 >= 0.99 ? 0.85 : 0.95))) * (n2 && m2 / (90 * n2) < 0.2 ? MODEL.gate : 1), shrk = (cur, pastTot, pr) => { let nm = cur, nn = S.m / 90; pastOf(e).forEach((p, i) => { if (!p) return; nm += W[i] * pastTot(p); nn += W[i] * (p.m / 90); }); return (nm + K90 * pr) / (nn + K90); };
+          const g90 = shrk(S.xg, (p) => p.xg, PXg[et].xg), a90 = shrk(S.xa, (p) => p.xa, PXg[et].xa), b90 = (S.bon + K90 * PXg[et].bon) / (S.m / 90 + K90), s90 = et === 1 ? (S.sv + K90 * PXg[1].sv) / (S.m / 90 + K90) : 0, tAvg = MT.muAvg * MT.ATT[e.team];
+          fxs.forEach((f) => { const home = f.team_h === e.team, o = home ? f.team_a : f.team_h, lf = (home ? MT.muH : MT.muA) * MT.ATT[e.team] * MT.DEF[o], la = (home ? MT.muA : MT.muH) * MT.ATT[o] * MT.DEF[e.team], rr = lf / tAvg, m = m0;
+            const p60 = Math.min(1, m * 1.08), psub = Math.max(0, Math.min(1, m * 1.25) - p60) * 0.6;
+            m4v += 2 * p60 + psub + g90 * m * rr * GI[et] + a90 * m * rr * 3 + p60 * Math.exp(-la) * CS[et] - (et <= 2 ? p60 * gcPenR(la) : 0) + (et === 1 ? s90 * m * (la / MT.muAvg) / 3 : 0) + dcv * p60 + b90 * m * (0.7 + 0.3 * rr); }); }
         const actual = L && L[e.id] ? L[e.id].total_points || 0 : 0;
         const pB = base * mult(tW), pF = base * mult(0), pform = form * fxs.length, pppg = (S.p / tg) * fxs.length;
-        preds.push({ e, et, pB, pF, pform, pppg, actual, played: !!(L && L[e.id] && L[e.id].minutes > 0) });
+        preds.push({ e, et, pB, pF, pform, pppg, actual, v: m4v, nf: fxs.length, played: !!(L && L[e.id] && L[e.id].minutes > 0) });
       });
       perG.push({ g, preds, L });
       if (onProgress) onProgress(70 + Math.round(((ti + 1) / tests.length) * 30));
@@ -3067,15 +3105,23 @@ ${cur && cur !== MYID ? `<div class="idact">${isFr ? '' : `<button type="button"
     const errOf = (k) => { let sm = 0, n = 0; perG.forEach((q) => q.preds.forEach((x) => { sm += Math.abs(x[k] - x.actual); n++; })); return n ? sm / n : 0; };
     const fdrMode = errOf('pB') < errOf('pF') * 0.995 ? 'blend' : 'fpl', KM = fdrMode === 'blend' ? 'pB' : 'pF', KO = KM === 'pB' ? 'pF' : 'pB';
     perG.forEach(({ g, preds, L }) => {
+      // shipped projection for this week: only calibration/high-end factors learned from EARLIER replay weeks are used
+      const calF = [0, 1, 2, 3, 4].map((et) => (et && cal[et][0] > 20 ? Math.max(0.85, Math.min(1.18, cal[et][1] / cal[et][0])) : 1)), C4 = [1, 1, 1, 1, 1];
+      shipLog.slice(-5).forEach((q) => [1, 2, 3, 4].forEach((t) => { if (q.sp[t] > 20) C4[t] *= Math.pow(q.sa[t] / q.sp[t], 0.35); })); [1, 2, 3, 4].forEach((t) => (C4[t] = Math.max(0.85, Math.min(1.15, C4[t]))));
+      const HA = accOut(hbAcc), HBt = [0, 1, 2, 3, 4].map((t) => (t ? highBeta(t, HA) : 1));
+      preds.forEach((x) => { const raw = 0.75 * x.v + 0.25 * calF[x.et] * x[KM]; x.ps0 = raw * C4[x.et]; x.ps = shrinkHi(x.ps0, x.nf, HBt[x.et]); });
+      const lg = { sp: [0, 0, 0, 0, 0], sa: [0, 0, 0, 0, 0] }; preds.forEach((x) => { if (x.v >= 1) { lg.sp[x.et] += x.v; lg.sa[x.et] += x.actual; } }); shipLog.push(lg);
+      shipRows.push({ g, calF, C4, HBt });
       preds.forEach((x) => { x.pm = x[KM]; x.pf = x[KO]; if (x.pm >= 2 && x.played) { cal[x.et][0] += x.pm; cal[x.et][1] += x.actual; } });
       const mp = myPicks[g]; if (mp && mp.picks) { const by = {}; preds.forEach((x) => (by[x.e.id] = x.pm)); let pj = 0, ac = 0; mp.picks.forEach((q) => { const m = q.multiplier || 0; pj += (by[q.element] || 0) * m; ac += (L && L[q.element] ? L[q.element].total_points || 0 : 0) * m; }); const cap = mp.picks.find((q) => q.is_captain); const ce = cap && BS.elements.find((x) => x.id === cap.element); const ptsOf = (id) => (L && L[id] ? L[id].total_points || 0 : 0); const xi = mp.picks.filter((q) => q.multiplier > 0); const mq = xi.slice().sort((a, b) => (by[b.element] || 0) - (by[a.element] || 0))[0]; const me = mq && BS.elements.find((x) => x.id === mq.element); teamRows.push({ g, pj, ac, hit: (mp.entry_history || {}).event_transfers_cost || 0, cap: ce ? ce.web_name : '', cp: cap ? ptsOf(cap.element) : 0, mc: me ? me.web_name : '', mcp: mq ? ptsOf(mq.element) : 0, bp: Math.max(0, ...xi.map((q) => ptsOf(q.element))) }); }
       const mae = (k) => preds.reduce((a, x) => a + Math.abs(x[k] - x.actual), 0) / (preds.length || 1);
+      preds.forEach((x) => accAdd(hbAcc, x));
       const top = (k) => preds.slice().sort((a, b) => b[k] - a[k]).slice(0, 5);
       const avgA = (arr) => arr.reduce((a, x) => a + x.actual, 0) / (arr.length || 1);
       const ours = avgA(top('pm')), fm = avgA(top('pform')), best = avgA(preds.slice().sort((a, b) => b.actual - a.actual).slice(0, 5));
       capOurs += ours; capForm += fm; capBest += best;
       ['model', 'fpl', 'form', 'ppg'].forEach((k, i) => errs[k].push(mae(['pm', 'pf', 'pform', 'pppg'][i])));
-      rows.push({ g, n: preds.length, mae: mae('pm'), maeF: mae('pf'), maeForm: mae('pform'), maePpg: mae('pppg'), top5: ours, top5Form: fm, top5Best: best, pick: top('pm')[0] ? top('pm')[0].e.web_name : '', pickPts: top('pm')[0] ? top('pm')[0].actual : 0 });
+      rows.push({ g, n: preds.length, maeS: mae('ps'), maeS0: mae('ps0'), top5S: avgA(top('ps')), capS: top('ps')[0] ? top('ps')[0].actual : 0, capSName: top('ps')[0] ? top('ps')[0].e.web_name : '', mae: mae('pm'), maeF: mae('pf'), maeForm: mae('pform'), maePpg: mae('pppg'), top5: ours, top5Form: fm, top5Best: best, pick: top('pm')[0] ? top('pm')[0].e.web_name : '', pickPts: top('pm')[0] ? top('pm')[0].actual : 0 });
     });
     // v3.85: reliability: players grouped by projected points, with what they really averaged
     const BIN = [0, 1, 2, 3, 4, 5, 6, 8, 99], bins = BIN.slice(0, -1).map((lo, i) => ({ lo, hi: BIN[i + 1], n: 0, pj: 0, ac: 0 }));
@@ -3084,7 +3130,11 @@ ${cur && cur !== MYID ? `<div class="idact">${isFr ? '' : `<button type="button"
     const binsEt = {}; [1, 2, 3, 4].forEach((t) => (binsEt[t] = binsE[t].filter((b) => b.n >= 5).map((b) => ({ lo: b.lo, hi: b.hi, n: b.n, pj: b.pj / b.n, ac: b.ac / b.n }))));
     const avg = (a) => a.reduce((x, y) => x + y, 0) / (a.length || 1);
     const calib = {}; [1, 2, 3, 4].forEach((et) => { const [pj, ac] = cal[et]; calib[et] = pj > 20 ? Math.max(0.85, Math.min(1.18, ac / pj)) : 1; });
-    const res = { v: 5, at: Date.now(), gws: tests, rows, team: teamRows, calib, binsEt, bins: bins.filter((b) => b.n >= 10).map((b) => ({ lo: b.lo, hi: b.hi, n: b.n, pj: b.pj / b.n, ac: b.ac / b.n })), mae: avg(errs.model), maeF: avg(errs.fpl), maeForm: avg(errs.form), maePpg: avg(errs.ppg), top5: capOurs / tests.length, top5Form: capForm / tests.length, top5Best: capBest / tests.length };
+    // v3.90: what the shipped projection scored in this same replay, next to the formula's (per-week means; SE over weeks)
+    const msd = (xs) => { const m = avg(xs), v = xs.length > 1 ? xs.reduce((q, x) => q + (x - m) * (x - m), 0) / (xs.length - 1) : 0; return { m, se: Math.sqrt(v / (xs.length || 1)) }; };
+    const sh = (f) => rows.map(f), ship = { weeks: rows.length, players: rows.reduce((q, r) => q + r.n, 0), mae: avg(sh((r) => r.maeS)), maeNoHi: avg(sh((r) => r.maeS0)), maeFormula: avg(sh((r) => r.mae)), top5: avg(sh((r) => r.top5S)), top5Formula: avg(sh((r) => r.top5)), cap: avg(sh((r) => r.capS)), capFormula: avg(sh((r) => r.pickPts)),
+      dMae: msd(sh((r) => r.maeS - r.mae)), dTop5: msd(sh((r) => r.top5S - r.top5)), dCap: msd(sh((r) => r.capS - r.pickPts)), fac: shipRows };
+    const res = { v: 6, at: Date.now(), gws: tests, rows, ship, team: teamRows, calib, binsEt, bins: bins.filter((b) => b.n >= 10).map((b) => ({ lo: b.lo, hi: b.hi, n: b.n, pj: b.pj / b.n, ac: b.ac / b.n })), mae: avg(errs.model), maeF: avg(errs.fpl), maeForm: avg(errs.form), maePpg: avg(errs.ppg), top5: capOurs / tests.length, top5Form: capForm / tests.length, top5Best: capBest / tests.length };
     // Fixture difficulty: keep FPL's rating alone only if it is clearly better (by more than 0.5%)
     let curM = 'fpl'; try { curM = localStorage.getItem('fplAnalystFdrMode2') || 'fpl'; } catch (e) {}
     // the other rating replaces the one in use only if it is clearly better (by more than 0.5%)
@@ -3103,6 +3153,20 @@ ${cur && cur !== MYID ? `<div class="idact">${isFr ? '' : `<button type="button"
       return `<g class="rb"><title>Projected ${lab(b)} pts: ${b.n} players, projected ${b.pj.toFixed(1)} on average, really scored ${b.ac.toFixed(1)}</title><rect class="hit" x="${L + i * bw}" y="${Tp}" width="${bw}" height="${H - Tp - B}"/><path class="ba" d="${path}"/><line class="pj" x1="${x - 3}" x2="${x + w + 3}" y1="${y(b.pj)}" y2="${y(b.pj)}"/><text x="${x + w / 2}" y="${H - B + 20}" text-anchor="middle">${lab(b)}</text><text class="nn" x="${x + w / 2}" y="${H - B + 42}" text-anchor="middle">${b.n}</text></g>`; }).join('');
     return `<div class="rlg"><span><i></i>Really scored (average)</span><span><i class="ln"></i>Projected (average)</span><span>Below each bar: projected points, players</span></div><svg class="relc" viewBox="0 0 ${W} ${H}" role="img" aria-label="Average real points for players grouped by projected points">${g}${bars}</svg>`;
   }
+  // v3.91: the replay scored two things: the plain formula and the projection as the app ships it (blend, tune-up, high-end factor)
+  function shipSumHtml(R2) { const S = R2.ship; if (!S || !S.weeks) return '';
+    const sd = (d, dp) => (d && d.se ? ` (${d.m >= 0 ? '+' : '−'}${Math.abs(d.m).toFixed(dp)} ± ${d.se.toFixed(dp)})` : '');
+    const row = (l, mae, t5, cap, b) => `<tr><td>${b ? '<b>' + l + '</b>' : l}</td><td class="n">${mae.toFixed(2)}</td><td class="n">${t5.toFixed(1)}</td><td class="n">${cap.toFixed(1)}</td><td class="n">${S.weeks} wk · ${S.players}</td></tr>`;
+    return `<div class="tw shipt"><table class="acct"><thead><tr><th></th><th class="n">Error per player</th><th class="n">Top 5 scored</th><th class="n">#1 pick scored</th><th class="n">n</th></tr></thead><tbody>${row('App as shipped', S.mae, S.top5, S.cap, 1)}${row('Simple formula', S.maeFormula, S.top5Formula, S.capFormula)}</tbody></table></div><p class="muted fine" style="margin:4px 0 8px">Same weeks, same players. Shipped minus formula, weekly average ± standard error: error${sd(S.dMae, 2) || ' n/a'}, top 5${sd(S.dTop5, 1) || ' n/a'}, #1 pick${sd(S.dCap, 1) || ' n/a'}. Few weeks, so small gaps are noise.</p>`; }
+  // v3.91: the learning loop's scoreboard (lab KPIs per gameweek) and whether its corrections are switched on
+  function loopHtml(calOn) { const c = labCal2Get(); if (!c) return '<p class="note" style="margin:6px 0 0">Learning loop: the lab has not published results yet.</p>';
+    const g = c.gate || {}, N = (x) => (x == null || !isFinite(+x) ? '–' : (+x)), f1n = (x, d) => (x == null || !isFinite(+x) ? '–' : (+x).toFixed(d));
+    let st; if (c.raw) st = 'Lab-raw mode is on: corrections are skipped so the lab saves raw projections.'; else if (!c.ok) st = 'Lab results could not be verified on this device, so corrections are off.';
+    else if (!c.active) st = g.need ? (g.oosWeeks >= g.need ? `Corrections are off: tested on ${g.oosWeeks} weeks and did not beat the current projections.` : `Corrections are off: tested on ${N(g.oosWeeks)} of the ${g.need} weeks needed. They switch on only if they beat the current projections.`) : 'Corrections are off: they switch on only if they beat the current projections.';
+    else st = calOn ? `Corrections are on: they beat the current projections over ${N(g.oosWeeks)} tested weeks.` : 'Corrections passed the test, but are not used while Tune-up is off.';
+    const ks = Object.keys(c.kpi).map(Number).filter(Number.isFinite).sort((a, b) => b - a).slice(0, 4);
+    const tb = ks.length ? `<div class="tw"><table class="acct"><thead><tr><th>GW</th><th class="n" title="Rank correlation of projected vs real points">Rank corr.</th><th class="n">Top 5: real / best</th><th class="n">Captain regret</th><th class="n">Transfer regret</th><th class="n">n</th></tr></thead><tbody>${ks.map((k) => { const q = c.kpi[k] || {}; return `<tr><td>GW${k}</td><td class="n">${f1n(q.rank, 2)}</td><td class="n">${f1n(q.top5, 1)} / ${f1n(q.best5, 1)}</td><td class="n">${f1n(q.capRegret, 1)}</td><td class="n">${f1n(q.trRegret, 1)}</td><td class="n">${N(q.n)}</td></tr>`; }).join('')}</tbody></table></div>` : '';
+    return `<h4 class="acch">Learning loop${c.ok ? '' : ' <small class="muted">(unverified)</small>'}</h4><p class="note" style="margin:0 0 6px">${st}</p>${tb}`; }
   function accCalHtml(R2) {
     let calOn = true; try { calOn = localStorage.getItem('fplAnalystCalib') !== 'off'; } catch (e) {}
     const cl = R2.calib || {}; const pcf = (v) => `${v >= 1 ? '+' : '−'}${Math.round(Math.abs(v - 1) * 100)}%`;
@@ -3113,7 +3177,7 @@ ${cur && cur !== MYID ? `<div class="idact">${isFr ? '' : `<button type="button"
     return `<h4 class="acch">Do projected points come true?</h4><p class="note" style="margin:0 0 6px">${say}${anyHb ? ` With Tune-up on, the part of a projection above 3 pts a match is scaled by position, fitted on the replay: ${hbs.map(([l, b]) => `${l} ×${b.toFixed(2)}`).join(', ')}.` : ''}</p>${relChart(bs)}
 <h4 class="acch">Tune-up</h4><p class="note" style="margin:0 0 6px">Players who played scored this much more or less than projected, by position. With tune-up on, every projection is scaled by these (limited to −15% / +18%), together with the accuracy lab's corrections once the lab has confirmed them.</p>
 <div class="calrow">${[[1, 'GK'], [2, 'DEF'], [3, 'MID'], [4, 'FWD']].map(([k, l]) => `<span><small>${l}</small><b class="${(cl[k] || 1) >= 1 ? 'up' : 'dn'}">${pcf(cl[k] || 1)}</b></span>`).join('')}<div class="seg"><button type="button" class="${calOn ? 'on' : ''}" data-cal="on">Tune-up on</button><button type="button" class="${calOn ? '' : 'on'}" data-cal="off">Off</button></div></div>${(() => { const c = labCalGet(); if (!c) return ''; const ff = [[1, 'GK'], [2, 'DEF'], [3, 'MID'], [4, 'FWD']].map(([k, l]) => `${l} ${pcf(c.f[k])}`).join(' · ');
-  return `<p class="note" style="margin:6px 0 0">Accuracy lab${c.n ? ` (${c.n} players` : ' ('}${c.gws.length ? `${c.n ? ', ' : ''}GW${c.gws.join(', GW')}` : ''}): ${ff} · ${c.active ? (calOn ? 'in use' : 'not used while tune-up is off') : 'still being checked, not applied yet'}.</p>`; })()}`;
+  return `<p class="note" style="margin:6px 0 0">Accuracy lab${c.n ? ` (${c.n} players` : ' ('}${c.gws.length ? `${c.n ? ', ' : ''}GW${c.gws.join(', GW')}` : ''}): ${ff} · ${c.active ? (calOn ? 'in use' : 'not used while tune-up is off') : 'still being checked, not applied yet'}.</p>`; })()}${loopHtml(calOn)}`;
   }
   function accTeamHtml(R2) {
     const rows = R2.team || [], cr = rows.filter((r) => r.mc != null && r.cp != null);
@@ -3158,10 +3222,10 @@ ${lab.length ? `<div class="kpis uni three"><div class="kpi"><small>Gameweeks sc
     const seg = `<div class="seg acctabs" role="tablist">${TB.map(([k, l]) => `<button type="button" role="tab" class="${ACCTAB === k ? 'on' : ''}" aria-selected="${ACCTAB === k}" data-acctab="${k}">${l}</button>`).join('')}</div>`;
     if (ACCTAB === 'team') setTimeout(frozenPaint, 0);
     if (ACCTAB === 'proof' && !PROOF.data && !PROOF.busy) setTimeout(proofLoad, 0);
-    const body = ACCTAB === 'proof' ? proofHtml() : ACCTAB === 'cal' ? accCalHtml(R2) : ACCTAB === 'team' ? accTeamHtml(R2) : ACCTAB === 'price' ? accPriceHtml() : `<div class="kpis uni"><div class="kpi"><small>Average error per player</small><b>${R2.mae.toFixed(2)} pts</b><span>${R2.maeForm > 0 ? (R2.mae <= R2.maeForm ? pc(R2.mae, R2.maeForm) + '% better' : -pc(R2.mae, R2.maeForm) + '% worse') + ' than form alone' : 'form alone not comparable'}</span></div>
-<div class="kpi"><small>Our top 5 picks scored</small><b>${R2.top5.toFixed(1)} pts</b><span>vs ${R2.top5Form.toFixed(1)} for top-5 by form · best possible ${R2.top5Best.toFixed(1)}</span></div>
+    const body = ACCTAB === 'proof' ? proofHtml() : ACCTAB === 'cal' ? accCalHtml(R2) : ACCTAB === 'team' ? accTeamHtml(R2) : ACCTAB === 'price' ? accPriceHtml() : `${shipSumHtml(R2)}<div class="kpis uni"><div class="kpi"><small>Simple formula: error per player</small><b>${R2.mae.toFixed(2)} pts</b><span>${R2.maeForm > 0 ? (R2.mae <= R2.maeForm ? pc(R2.mae, R2.maeForm) + '% better' : -pc(R2.mae, R2.maeForm) + '% worse') + ' than form alone' : 'form alone not comparable'}</span></div>
+<div class="kpi"><small>Simple formula: top 5 picks scored</small><b>${R2.top5.toFixed(1)} pts</b><span>vs ${R2.top5Form.toFixed(1)} for top-5 by form · best possible ${R2.top5Best.toFixed(1)}</span></div>
 <div class="kpi"><small>Fixture difficulty</small><b>${R2.fdr === 'fpl' ? "FPL's rating" : 'FPL + table'}</b><span>error ${R2.mae.toFixed(2)} with ${R2.cur === 'blend' ? 'FPL + table' : "FPL's rating"} vs ${R2.maeF.toFixed(2)} with ${R2.cur === 'blend' ? "FPL's rating" : 'FPL + table'}${R2.fdr !== R2.cur ? ': switched' : ': kept'}</span></div></div>
-<div class="tw"><table class="acct"><thead><tr><th>GW</th><th class="n">Players</th><th class="n">Our error</th><th class="n">Form only</th><th class="n">Points per game</th><th class="n">Our top 5 avg</th><th class="n">Best top 5</th><th>Our #1 pick</th></tr></thead><tbody>${R2.rows.slice().reverse().map((r) => `<tr><td>${r.g}</td><td class="n">${r.n}</td><td class="n"><b>${r.mae.toFixed(2)}</b></td><td class="n">${r.maeForm.toFixed(2)}</td><td class="n">${r.maePpg.toFixed(2)}</td><td class="n">${r.top5.toFixed(1)}</td><td class="n">${r.top5Best.toFixed(1)}</td><td>${esc(r.pick)} <small class="muted">${r.pickPts} pts</small></td></tr>`).join('')}</tbody></table></div>
+<div class="tw"><table class="acct"><thead><tr><th>GW</th><th class="n">Players</th><th class="n">Simple formula error</th><th class="n">Form only</th><th class="n">Points per game</th><th class="n">Formula top 5</th>${R2.ship ? '<th class="n">App as shipped error</th><th class="n">Shipped top 5</th>' : ''}<th class="n">Best top 5</th><th>Formula #1 pick</th>${R2.ship ? '<th>Shipped #1 pick</th>' : ''}</tr></thead><tbody>${R2.rows.slice().reverse().map((r) => `<tr><td>${r.g}</td><td class="n">${r.n}</td><td class="n"><b>${r.mae.toFixed(2)}</b></td><td class="n">${r.maeForm.toFixed(2)}</td><td class="n">${r.maePpg.toFixed(2)}</td><td class="n">${r.top5.toFixed(1)}</td>${R2.ship ? `<td class="n"><b>${r.maeS != null ? r.maeS.toFixed(2) : '–'}</b></td><td class="n">${r.top5S != null ? r.top5S.toFixed(1) : '–'}</td>` : ''}<td class="n">${r.top5Best.toFixed(1)}</td><td>${esc(r.pick)} <small class="muted">${r.pickPts} pts</small></td>${R2.ship ? `<td>${esc(r.capSName || '')} <small class="muted">${r.capS != null ? r.capS + ' pts' : ''}</small></td>` : ''}</tr>`).join('')}</tbody></table></div>
 <p class="muted fine">Tested on GW${R2.gws[0]}–${R2.gws[R2.gws.length - 1]} (${R2.gws.length} weeks), players with 90+ minutes before each week. Lower error is better. Injury news and set-piece duties aren't known historically, so the live app should do slightly better than this. Last run ${new Date(R2.at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}.</p>`;
     return `${head}${seg}<div class="accbody">${body}</div>`;
   }
@@ -3423,7 +3487,7 @@ ${lab.length ? `<div class="kpis uni three"><div class="kpi"><small>Gameweeks sc
       const t = `⚡ ${r.e.web_name}: ${r.fastWhat}${sc}`, b = `${good ? '+' : ''}${r.fast * Math.max(1, r.mult)} pts${r.mult > 1 ? ' as captain' : r.mult === 0 ? ' (bench)' : ''}, before FPL has it.`;
       toast(t, b, good ? 'good' : 'bad'); deskNotify(t, b); });
   }
-  const fastStatus = () => { if (!fastOn()) return ''; const avg = FD.lead.length ? Math.round(FD.lead.reduce((a, x) => a + x, 0) / FD.lead.length) : null; return FD.at ? `<span class="fastdot"></span>⚡ Fast feed: ${fmOn() ? 'FotMob (main) + 2 backup sources' : '2 live sources'} · checked ${Math.max(0, Math.round((Date.now() - FD.at) / 1000))} s ago${avg != null ? ` · ${avg} s ahead of FPL on average (${FD.lead.length} goal${FD.lead.length > 1 ? 's' : ''})` : ''}${Object.keys(FD.win).length ? ` · first with a goal: ${Object.entries(FD.win).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ')}` : ''}${FD.err ? ` · <span class="dn">${esc(FD.err)}</span>` : ''}` : '⚡ Fast feed on: starts when a match kicks off'; };
+  const fastStatus = () => { if (!fastOn()) return ''; const avg = FD.lead.length ? Math.round(FD.lead.reduce((a, x) => a + x, 0) / FD.lead.length) : null; return FD.at ? `<span class="fastdot"></span>⚡ Fast feed: ${fmOn() ? 'main feed + 2 backups' : '2 live sources'} · checked ${Math.max(0, Math.round((Date.now() - FD.at) / 1000))} s ago${avg != null ? ` · ${avg} s ahead of FPL on average (${FD.lead.length} goal${FD.lead.length > 1 ? 's' : ''})` : ''}${Object.keys(FD.win).length ? ` · first with a goal: ${Object.entries(FD.win).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ')}` : ''}${FD.err ? ` · <span class="dn">${esc(FD.err)}</span>` : ''}` : '⚡ Fast feed on: starts when a match kicks off'; };
   function paintLiveNow(A) {
     const sec = R.getElementById('s-live'); if (sec) { const tmp = document.createElement('div'); NEWSC = {}; tmp.innerHTML = liveSection(A); SCORES = Object.assign({}, SCORES, NEWSC); const ne = tmp.firstElementChild; ne.hidden = VIEW !== 'live'; sec.replaceWith(ne); }
     const tl = R.getElementById('t-live'); if (tl) { const was = +tl.textContent; tl.textContent = A.live.pts; if (A.live.pts > was) { tl.classList.remove('bump'); void tl.offsetWidth; tl.classList.add('bump'); } }
@@ -3475,20 +3539,45 @@ ${lab.length ? `<div class="kpis uni three"><div class="kpi"><small>Gameweeks sc
   const fplWho = (who, tid) => { const fw = fmFold(who); const e = BS.elements.find((x) => x.team === tid && (fmFold(x.first_name + ' ' + x.second_name) === fw || fmFold(x.web_name) === fw)) || BS.elements.find((x) => { const l = fmFold(x.second_name).split(' ').pop(); return x.team === tid && l.length > 2 && fw.endsWith(' ' + l); }); return e ? e.web_name : String(who).split(' ').pop(); };
   // v3.68: beIN SPORTS channel numbers per match (Middle East and North Africa listing, cached on the device)
   const TVK = 'elevnTv'; let TV = {}; try { TV = JSON.parse(localStorage.getItem(TVK) || '{}') || {}; } catch (e) { TV = {}; }
+  // v3.91: channel numbers come from beIN's own TV guide page (Middle East and North Africa), read on this device.
+  //     The page lists today's programmes per channel. A match is taken as live on a channel when the programme names
+  //     both clubs and starts 0-75 min before kick-off; the page's clock zone is found as the one that fits most matches.
+  const BEIN_TV = 'https://www.beinsports.com/en-mena/tv-guide', TVTRY = 'elevnTvTry';
+  function beinParse(html) {
+    const un = (x) => String(x).replace(/&amp;/g, '&').replace(/&#x27;|&#39;/g, "'").trim(); const out = []; const marks = []; let m;
+    const re = /alt="(beIN [^"]{1,40})"/g; while ((m = re.exec(html))) marks.push([m.index, un(m[1])]);
+    marks.forEach(([at, ch], i) => { const seg = html.slice(at, i + 1 < marks.length ? marks[i + 1][0] : at + 400000);
+      const r2 = /<span class="[^"]*font-bold[^"]*">([^<]{2,80}?) vs? ([^<]{2,80}?) - English Premier League([^<]*)<\/span>[\s\S]{0,400}?<span>(\d\d):(\d\d)<\/span><span>(\d\d):(\d\d)<\/span>/g; let k;
+      while ((k = r2.exec(seg))) { const wk = (k[3].match(/Week\s*(\d+)/i) || [])[1]; out.push({ ch, h: un(k[1]), a: un(k[2]), wk: wk ? +wk : null, st: +k[4] * 60 + +k[5] }); } });
+    return out;
+  }
+  function beinMatch(list, fxs) {
+    const T = (n) => nameTeam(n); const rows = list.map((x) => Object.assign({}, x, { th: T(x.h), ta: T(x.a) })).filter((x) => x.th && x.ta);
+    const dev = Math.round(-new Date().getTimezoneOffset() / 30) / 2; const offs = [...new Set([dev, 3, 2, 0, 1, 4])];
+    let best = null;
+    offs.forEach((o) => { const got = {}; let n = 0;
+      fxs.forEach((f) => { const k = new Date(Date.parse(f.kickoff_time)); const ko = (k.getUTCHours() * 60 + k.getUTCMinutes() + o * 60 + 2880) % 1440;
+        const ch = rows.filter((x) => x.th === f.team_h && x.ta === f.team_a && (x.wk == null || x.wk === f.event) && (ko - x.st + 1440) % 1440 <= 75).map((x) => x.ch);
+        if (ch.length) { got[f.id] = [...new Set(ch)]; n++; } });
+      if (n && (!best || n > best.n)) best = { n, got }; });
+    return best ? best.got : {};
+  }
   async function tvLoad(fxs) {
-    return false; // v3.88: FotMob's listing now refuses requests without its own site key, so no new channel numbers; saved ones still show
-    const need = fxs.filter((f) => f.kickoff_time && (!TV[f.id] || (!f.finished && Date.now() - TV[f.id].at > 6 * 36e5))); if (!need.length) return false;
-    const days = [...new Set(need.map((f) => new Date(Date.parse(f.kickoff_time)).toISOString().slice(0, 10).replace(/-/g, '')))]; const ms = []; let any = false;
-    for (const d of days) { try { const L = await fastGet(FM_API + 'matches?date=' + d); (L.leagues || []).forEach((lg) => { if (lg.primaryId === 47 || lg.id === 47) ms.push(...(lg.matches || [])); }); } catch (e) {} }
-    await Promise.all(need.map(async (f) => { const k = Date.parse(f.kickoff_time); const m = ms.find((x) => x.home && x.away && nameTeam(x.home.name) === f.team_h && nameTeam(x.away.name) === f.team_a && Math.abs(Date.parse((x.status || {}).utcTime) - k) < 6 * 36e5); if (!m) return;
-      try { const t = await fastGet(FM_API + 'tvlisting?matchId=' + m.id + '&countryCode=ma'); TV[f.id] = { at: Date.now(), ch: (t.channels || []).map((c) => String(c.name || '')).filter(Boolean) }; any = true; } catch (e) {} }));
+    const now = Date.now(); const num = (fid) => ((TV[fid] || {}).ch || []).some((c) => /^bein\s*sports?\s*\d+$/i.test(c));
+    const need = fxs.filter((f) => f.kickoff_time && !f.finished && Math.abs(Date.parse(f.kickoff_time) - now) < 18 * 36e5 && !num(f.id)); if (!need.length) return false;
+    let last = 0; try { last = +localStorage.getItem(TVTRY) || 0; } catch (e) {} if (now - last < 2 * 36e5) return false;
+    const d = directText(); if (!d) return false;
+    try { localStorage.setItem(TVTRY, String(now)); } catch (e) {}
+    let html = ''; try { html = await withTimeout(d(BEIN_TV), 15000); } catch (e) { return false; }
+    const got = beinMatch(beinParse(html), need); let any = false;
+    Object.keys(got).forEach((fid) => { TV[fid] = { at: now, ch: got[fid].sort((x, y) => /^bein sports \d+$/i.test(y) - /^bein sports \d+$/i.test(x)) }; any = true; });
     if (any) try { localStorage.setItem(TVK, JSON.stringify(TV)); } catch (e) {}
     return any;
   }
   const tvch = (fid, full) => { const ch = (TV[fid] || {}).ch || []; const nums = [...new Set(ch.map((c) => (c.match(/^bein\s*sports?\s*(\d+)$/i) || [])[1]).filter(Boolean))];
     const extra = full ? ch.filter((c) => !/^bein\s*sports?\s*\d+$/i.test(c) && !/connect/i.test(c)).map((c) => c.replace(/^bein\s*(sports?\s*)?/i, '').trim() || c) : [];
     const lbl = nums.length ? nums.map((n) => 'beIN SPORTS ' + n).join(' / ') : 'beIN SPORTS';
-    return `<span class="tvch" title="${esc(ch.length ? ch.join(', ') : 'beIN SPORTS (Middle East and North Africa). The channel number is not available: the listing Elevn used no longer shares it.')}">📺 <b>${lbl}</b>${nums.length ? '' : ' <small class="muted" style="white-space:nowrap">· channel no. unavailable</small>'}${extra.length ? ` <small class="muted">(${esc(extra.join(', '))})</small>` : ''}</span>`; };
+    return `<span class="tvch" title="${esc(ch.length ? ch.join(', ') : 'beIN SPORTS (Middle East and North Africa). The channel number shows on match day, read from beIN\'s TV guide on this device.')}">📺 <b>${lbl}</b>${nums.length ? '' : ' <small class="muted" style="white-space:nowrap">· no. on match day</small>'}${extra.length ? ` <small class="muted">(${esc(extra.join(', '))})</small>` : ''}</span>`; };
   // v3.81: match preview for upcoming games, all from FPL data: table, form, goals, head-to-head, fixture difficulty, players to watch, injuries
   function preMatch(A, f) {
     try {
@@ -3508,7 +3597,7 @@ ${lab.length ? `<div class="kpis uni three"><div class="kpi"><small>Gameweeks sc
       const row = (lbl, a, b) => `<div class="pmr"><b>${a}</b><span>${lbl}</span><b>${b}</b></div>`;
       const h2h = done.filter((x) => (x.team_h === H && x.team_a === W) || (x.team_h === W && x.team_a === H)).map((x) => `${esc(T[x.team_h].short_name)} ${x.team_h_score}-${x.team_a_score} ${esc(T[x.team_a].short_name)}`).join(' · ');
       const cmp = `<div class="pmt">${row('League position', ord(rk(H)), ord(rk(W)))}${row('Points', tb[H].p, tb[W].p)}${row('Form, last 5', formH(H), formH(W))}${row('Goals for – against, last 5', gfa(H), gfa(W))}${row('Clean sheets, last 5', cs(H), cs(W))}${row('Fixture difficulty (FPL)', fdr(f.team_h_difficulty), fdr(f.team_a_difficulty))}</div>`;
-      const E = Object.values(A.E); const mine = new Set(((A.live && A.live.rows) || []).filter((r) => r.e).map((r) => r.e.id));
+      const E = Object.values(A.E); const mine = new Set(mineRows(A, f.event).map((r) => r.e.id));
       const pp = (e, extra) => `<a href="#" class="pn pmp${mine.has(e.id) ? ' mine' : ''}" data-pi="1" data-pid="${e.id}">${pface(e)}<span>${esc(e.web_name)}</span>${extra}</a>`;
       const watch = (id) => { let l = []; try { l = E.filter((e) => e.team === id && e.status !== 'u').map((e) => [e, A.P(e, gw) || 0]).filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 3); } catch (x) {} return l.map(([e, v]) => pp(e, `<b>${f1(v)}</b>`)).join(''); };
       const inj = (id) => E.filter((e) => e.team === id && e.status !== 'a' && e.status !== 'u' && (e.chance_of_playing_next_round == null || e.chance_of_playing_next_round < 100) && e.minutes > 90).sort((a, b) => (a.chance_of_playing_next_round ?? 0) - (b.chance_of_playing_next_round ?? 0) || b.minutes - a.minutes).slice(0, 4)
@@ -3555,11 +3644,17 @@ ${lab.length ? `<div class="kpis uni three"><div class="kpi"><small>Gameweeks sc
     }
     return `<div class="mxp">${info ? `<div class="mxinfo">${info}</div>` : ''}${body}</div>`;
   }
+  // v3.91: your players for a gameweek. The live gameweek uses that week's picks (a Free Hit squad included);
+  // any other week uses your saved squad, so a Free Hit team never shows up in later weeks
+  function mineRows(A, gw) {
+    if (A.live && A.live.gw === gw) return (A.live.rows || []).filter((r) => r.e);
+    return (A.picks || []).map((p) => ({ x: p, e: A.E[p.element], pos: p.position, mult: p.multiplier != null ? p.multiplier : p.position <= 11 ? 1 : 0, pts: 0, st: {} })).filter((r) => r.e);
+  }
   function matchesHtml(A) {
     const L = A.live, T = A.T, cur = L.gw, total = (BS.events || []).length || 38;
     const mw = MW == null ? cur : Math.max(1, Math.min(total, MW));
     const kt = (f) => (f.kickoff_time ? Date.parse(f.kickoff_time) : 9e15);
-    const MINE = (L.rows || []).filter((r) => r.e);
+    const MINE = mineRows(A, mw);
     const fxs = (mw === cur ? L.fixtures : FX.filter((f) => f.event === mw)).slice().sort((x, y) => kt(x) - kt(y) || x.id - y.id);
     const dFmt = { weekday: 'short', day: 'numeric', month: 'short' };
     const dated = fxs.filter((f) => f.kickoff_time);
@@ -3586,7 +3681,7 @@ ${lab.length ? `<div class="kpis uni three"><div class="kpi"><small>Gameweeks sc
       const cnt = (tid) => { const n = myIn.filter((r) => r.e.team === tid).length; return n ? `<span class="mycnt" title="${n} of your players">${n}</span>` : ''; };
       const mineH = myIn.length ? `<div class="mwmy2"><div class="mws2 r">${sideH(f.team_h)}</div><span></span><div class="mws2">${sideH(f.team_a)}</div></div>` : '';
       const eh = f.started ? ev(f, 'h') : '', ea = f.started ? ev(f, 'a') : '';
-      const mk = !f.started ? oddsFor(f.team_h, f.team_a, f.kickoff_time) : null; const pc = (x) => Math.round(x * 100) + '%';
+      const mk = null; // v3.91: bookmaker odds removed const pc = (x) => Math.round(x * 100) + '%';
       const oddsH = mk ? `<div class="mwodds" title="Bookmaker odds, margin removed, average of ${mk.books} bookmakers. Clean sheet and expected goals are fitted from these prices."><span class="r">Win ${pc(mk.pH)} · CS ${pc(Math.exp(-mk.la))} · xG ${mk.lh.toFixed(1)}</span><span class="c">Draw ${pc(mk.pD)}</span><span>xG ${mk.la.toFixed(1)} · CS ${pc(Math.exp(-mk.lh))} · Win ${pc(mk.pA)}</span></div>` : '';
       const gk = hs + '-' + as; if ((hUp || aUp) && (!GOALFX[f.id] || GOALFX[f.id].k !== gk)) GOALFX[f.id] = { at: Date.now(), k: gk, side: hUp ? 'h' : 'a' };
       const gf = GOALFX[f.id], gel = gf ? Date.now() - gf.at : 1e9; let gblk = '';
@@ -3733,7 +3828,7 @@ ${chips.length ? `<p class="muted fine">Chips played: ${chips.join(' · ')}</p>`
   let CALIB_BUSY = false;
   function autoCalibrate(A) {
     if (CALIB_BUSY || !BS) return; const last = Math.max(0, ...BS.events.filter((e) => e.finished).map((e) => e.id));
-    if (ACC && ACC.v === 5 && ACC.gws && Math.max(...ACC.gws) >= last) return;
+    if (ACC && ACC.v === 6 && ACC.gws && Math.max(...ACC.gws) >= last) return;
     CALIB_BUSY = true;
     runAccuracy().then(() => { CALIB_BUSY = false; const v = A && A.id; if (v && LASTA === A) run(+v, { quiet: true }); }).catch(() => { CALIB_BUSY = false; });
   }
@@ -3763,7 +3858,6 @@ ${chips.length ? `<p class="muted fine">Chips played: ${chips.join(' · ')}</p>`
         const fresh = await fetchNews(ng).catch(() => ({ ok: 0, total: 0, okBy: {}, feeds: [], items: [] }));
         if (fresh.ok || !NEWS) { NEWS = fresh; NEWS.at = Date.now(); saveNewsCache(NEWS); }
       }
-      await withTimeout(fetchOdds(false), 14000).catch(() => null);
       const [entry, hist] = await Promise.all([J(`/api/entry/${id}/`), J(`/api/entry/${id}/history/`)]);
       const cur = BS.events.find((e) => e.is_current);
       let my = null;
@@ -3999,6 +4093,16 @@ ${chips.length ? `<p class="muted fine">Chips played: ${chips.join(' · ')}</p>`
     const gcPen = (l) => { let s = 0; for (let k = 2; k <= 10; k++) s += Math.floor(k / 2) * pois(l, k); return s; };
     // (2)(3) Player points from underlying numbers: chance of 60+ minutes, xG and xA per 90 pulled toward the position
     //     average (with past seasons), scaled by how many goals his team should score in that fixture.
+    // v3.91 learning loop (calib v2): corrections apply only when verified + active, Tune-up on, and the lab-raw hook off.
+    const LC2 = calOn ? labCal2Get() : null, L2on = !!(LC2 && LC2.on);
+    const clampF = (x) => Math.max(0.6, Math.min(1.25, Number.isFinite(+x) ? +x : 1));
+    // position, then home/away, then high-end (looked up by the fixture's projected value after the first two); each factor clamped
+    const labFac = (et, home, x) => { const p = clampF(LC2.pos[et]), h = clampF((LC2.ha[et] || {})[home ? 'h' : 'a']), y = x * p * h; let hi = 1; LC2.hi.forEach((b) => { if (y >= +b.lo && y < +b.hi) hi = clampF(b.f); }); return { p, h, hi, f: p * h * hi }; };
+    // Minutes profile (lab, per player): ps = chance he starts if available, early = chance he is off before 60 min when he starts,
+    // cameo = chance he comes on from the bench when he does not start. Expected minute share: full starters 1.0, early exits ~55 min
+    // (0.6), cameos ~20 min (0.22). Returns null when the lab has no profile for him: the built-in heuristic (m x 1.08) then applies.
+    const minProf = (e, av) => { const q = L2on && LC2.min[e.id]; if (!q) return null; const cl = (x) => Math.max(0, Math.min(1, +x || 0)), ps = cl(q.ps), er = cl(q.early), cam = cl(q.cameo);
+      const st = ps * av, p60 = st * (1 - er), psub = st * er + (1 - ps) * av * cam; return { p60, psub, m: p60 + 0.6 * st * er + 0.22 * (1 - ps) * av * cam, ps, early: er, cameo: cam }; };
     const BON = [0, 1, 2, 3, 4].map((et) => et ? posAvg(et, (e) => e.bonus || 0) : 0);
     const SV = posAvg(1, (e) => +e.saves || 0);
     const COMP = {}, RAW = {};
@@ -4010,10 +4114,10 @@ ${chips.length ? `<p class="muted fine">Chips played: ${chips.join(' · ')}</p>`
       const old = base(e) * (CAL ? CAL[et] || 1 : 1);
       COMP[e.id] = []; RAW[e.id] = [];
       PR[e.id] = GWS.map((g, k) => { const fs = fxBy[e.team + '-' + g] || []; const av = avail(e, k); let tot = 0, raw = 0; const cs = [];
-        fs.forEach((f) => { const lf = lam(e.team, f.o, f.home, f.ko), la = lam(f.o, e.team, !f.home, f.ko), r = lf / tAvg, m = m0 * av;
-          const p60 = Math.min(1, m * 1.08), psub = Math.max(0, Math.min(1, m * 1.25) - p60) * 0.6, eg = g90 * m * r, ea = a90 * m * r;
+        fs.forEach((f) => { const lf = lam(e.team, f.o, f.home, f.ko), la = lam(f.o, e.team, !f.home, f.ko), r = lf / tAvg, MP = minProf(e, av), m = MP ? MP.m : m0 * av;
+          const p60 = MP ? MP.p60 : Math.min(1, m * 1.08), psub = MP ? MP.psub : Math.max(0, Math.min(1, m * 1.25) - p60) * 0.6, eg = g90 * m * r, ea = a90 * m * r;
           const v = 2 * p60 + psub + eg * GI[et] + ea * 3 + p60 * Math.exp(-la) * CS[et] - (et <= 2 ? p60 * gcPen(la) : 0) + (et === 1 ? s90 * m * (la / muAvg) / 3 : 0) + dc * p60 + b90 * m * (0.7 + 0.3 * r);
-          cs.push({ p60, psub, eg, ea, la, et, sv: s90 * m * (la / muAvg), dc: dc * p60, bon: b90 * m * (0.7 + 0.3 * r), key: e.team + '-' + g + '-' + f.o, v, ot: old * (1 + (3 - f.diff) * 0.13 + (f.home ? 0.03 : -0.03)) * av, o: f.o, home: f.home, av, lf, gcp: et <= 2 ? p60 * gcPen(la) : 0 });
+          cs.push({ mp: MP, p60, psub, eg, ea, la, et, sv: s90 * m * (la / muAvg), dc: dc * p60, bon: b90 * m * (0.7 + 0.3 * r), key: e.team + '-' + g + '-' + f.o, v, ot: old * (1 + (3 - f.diff) * 0.13 + (f.home ? 0.03 : -0.03)) * av, o: f.o, home: f.home, av, lf, gcp: et <= 2 ? p60 * gcPen(la) : 0 });
           raw += v; tot += 0.75 * v + 0.25 * old * (1 + (3 - f.diff) * 0.13 + (f.home ? 0.03 : -0.03)) * av; });
         COMP[e.id].push(cs); RAW[e.id].push(raw); return tot; });
     });
@@ -4031,27 +4135,35 @@ ${chips.length ? `<p class="muted fine">Chips played: ${chips.join(' · ')}</p>`
     [1, 2, 3, 4].forEach((t) => { CAL4[t] = Math.max(0.85, Math.min(1.15, CAL4[t])); });
     BS.elements.forEach((e) => { const c = CAL4[e.element_type]; if (c !== 1) PR[e.id] = PR[e.id].map((v) => v * c); });
     const HBE = [0, 1, 2, 3, 4].map((t) => (calOn && t ? highBeta(t) : 1)), HBF = {}; if (HBE.some((b) => b < 1)) BS.elements.forEach((e) => { const HB = HBE[e.element_type] || 1; if (HB >= 1) return; HBF[e.id] = []; PR[e.id] = PR[e.id].map((v, k) => { const w = shrinkHi(v, (fxBy[e.team + '-' + GWS[k]] || []).length, HB); HBF[e.id][k] = v > 0 ? w / v : 1; return w; }); });
+    // v3.91: lab corrections per fixture (a double gameweek gets each match its own home/away factor). Each match's share of the
+    //     week's projection is its weight in the blend; c.lcf is reused by simulate() and draw1() so every view agrees.
+    const LABF = {};
+    if (L2on) BS.elements.forEach((e) => { const et = e.element_type; LABF[e.id] = [];
+      PR[e.id] = PR[e.id].map((v, k) => { const cs = (COMP[e.id] && COMP[e.id][k]) || []; if (!cs.length || !(v > 0)) return v;
+        const wt = cs.map((c) => 0.75 * c.v + 0.25 * c.ot), W = wt.reduce((a, b) => a + b, 0), fx = []; let nv = 0;
+        cs.forEach((c, i) => { const sh = W > 0 ? wt[i] / W : 1 / cs.length, F = labFac(et, c.home, v * sh); c.lcf = F.f; nv += v * sh * F.f; fx.push({ s: sh, p: F.p, h: F.h, hi: F.hi, home: c.home }); });
+        LABF[e.id][k] = { pre: v, fx }; return nv; }); });
     // (6) Monte Carlo: play the gameweek many times. Goals against are shared by team-mates, so clean sheets move together.
     const rP = (l) => { if (l <= 0) return 0; let L = Math.exp(-l), k = 0, p = 1; do { k++; p *= Math.random(); } while (p > L && k < 12); return k - 1; };
     const simulate = (ids, capId, g, opt) => { opt = opt || {}; const k = g - startGw, N = opt.n || 2500, mult = opt.tc ? 3 : 2; const out = new Float64Array(N);
-      const parts = ids.map((id) => ({ id, cs: (COMP[id] && COMP[id][k]) || [], c: CAL4[(E[id] || {}).element_type || 3] }));
+      const parts = ids.map((id) => ({ id, cs: (COMP[id] && COMP[id][k]) || [], c: (CAL4[(E[id] || {}).element_type || 3] || 1) * ((HBF[id] && HBF[id][k]) || 1) }));
       for (let n = 0; n < N; n++) { const GA = {}; let tot = 0;
-        parts.forEach((pl) => { let pts = 0; pl.cs.forEach((c) => { const u = Math.random(); const s60 = u < c.p60, sub = !s60 && u < c.p60 + c.psub; if (!s60 && !sub) return;
+        parts.forEach((pl) => { let pts = 0; pl.cs.forEach((c) => { const u = Math.random(); const s60 = u < c.p60, sub = !s60 && u < c.p60 + c.psub; if (!s60 && !sub) return; const p0 = pts;
           const pr = c.p60 + c.psub * 0.35 || 1; pts += s60 ? 2 : 1; pts += rP(c.eg / pr) * GI[c.et] + rP(c.ea / pr) * 3;
           if (GA[c.key] == null) GA[c.key] = rP(c.la); const ga = GA[c.key];
           if (s60) { if (ga === 0) pts += CS[c.et]; if (c.et <= 2) pts -= Math.floor(ga / 2); if (c.et !== 1 && Math.random() < c.dc / 2 / Math.max(.05, c.p60)) pts += 2; if (c.et === 1) pts += Math.floor(rP(c.sv / Math.max(.05, c.p60)) / 3); }
-          pts += Math.min(3, rP(c.bon / pr)); });
+          pts += Math.min(3, rP(c.bon / pr)); if (c.lcf) pts = p0 + (pts - p0) * c.lcf; });
           pts *= pl.c; tot += pl.id === capId ? pts * mult : pts; });
         out[n] = tot; }
       const s = Array.from(out).sort((a, b) => a - b), q = (x) => s[Math.min(N - 1, Math.floor(x * N))];
       return { mean: s.reduce((a, b) => a + b, 0) / N, p10: q(0.1), p50: q(0.5), p90: q(0.9), ge: opt.thr != null ? s.filter((x) => x >= opt.thr).length / N : null }; };
     // v3.86: one random draw of a player's points (shared goals against per match), for paired comparisons
     const draw1 = (id, k, GA, C) => { if (C[id] != null) return C[id]; const pe = E[id]; let pts = 0;
-      ((COMP[id] && COMP[id][k]) || []).forEach((c) => { const u = Math.random(); const s60 = u < c.p60, sub = !s60 && u < c.p60 + c.psub; if (!s60 && !sub) return;
+      ((COMP[id] && COMP[id][k]) || []).forEach((c) => { const u = Math.random(); const s60 = u < c.p60, sub = !s60 && u < c.p60 + c.psub; if (!s60 && !sub) return; const p0 = pts;
         const pr = c.p60 + c.psub * 0.35 || 1; pts += s60 ? 2 : 1; pts += rP(c.eg / pr) * GI[c.et] + rP(c.ea / pr) * 3;
         if (GA[c.key] == null) GA[c.key] = rP(c.la); const ga = GA[c.key];
         if (s60) { if (ga === 0) pts += CS[c.et]; if (c.et <= 2) pts -= Math.floor(ga / 2); if (c.et !== 1 && Math.random() < c.dc / 2 / Math.max(.05, c.p60)) pts += 2; if (c.et === 1) pts += Math.floor(rP(c.sv / Math.max(.05, c.p60)) / 3); }
-        pts += Math.min(3, rP(c.bon / pr)); });
+        pts += Math.min(3, rP(c.bon / pr)); if (c.lcf) pts = p0 + (pts - p0) * c.lcf; });
       return (C[id] = pts * (CAL4[pe ? pe.element_type : 3] || 1) * ((HBF[id] && HBF[id][k]) || 1)); };
     const simPair = (a, b, g, n) => { const k = g - startGw, N = n || 2000, X = new Float64Array(N), Y = new Float64Array(N); let win = 0;
       for (let i = 0; i < N; i++) { const GA = {}, C = {}; let x = -(a.hit || 0), y = -(b.hit || 0);
@@ -4059,7 +4171,7 @@ ${chips.length ? `<p class="muted fine">Chips played: ${chips.join(' · ')}</p>`
         X[i] = x; Y[i] = y; win += x > y ? 1 : x === y ? 0.5 : 0; }
       const qs = (arr) => { const s2 = Array.from(arr).sort((p, q) => p - q); const q = (p) => s2[Math.min(N - 1, Math.floor(p * N))]; return { p10: q(0.1), p50: q(0.5), p90: q(0.9), mean: s2.reduce((p, q2) => p + q2, 0) / N }; };
       return { a: qs(X), b: qs(Y), win: win / N }; };
-    const MODEL4 = { ATT, DEF, muH, muA, CAL4, CALN, simulate, COMP, draw1, simPair };
+    const MODEL4 = { ATT, DEF, muH, muA, CAL4, CALN, simulate, COMP, draw1, simPair, LABF, L2on };
     const P = (e, g) => PR[e.id][g - startGw] || 0;
     const S5 = (e) => PR[e.id].slice(0, 5).reduce((a, b) => a + b, 0);
 
@@ -5376,7 +5488,7 @@ ${riv ? `<div class="wcs"><span>Beat league median</span><b class="${o.k === bBe
     const me = D ? null : null; let pos = '';
     if (LG.data && LASTA) { const lr = allLeagues(LASTA).find((l) => l.key === LG.data.key); if (lr && lr.rank) pos = lr.rank <= 2 ? 'ahead' : lr.last && lr.rank > lr.last ? 'behind' : lr.rank > 3 ? 'behind' : ''; }
     const pick = best;   // v3.73: the projection alone decides; crowd data is a scenario lens only
-    const why = `Highest expected points: <b>${f1(best.p)}</b>. Built from expected goals and assists, minutes, opponent strength and odds. Ownership and captaincy are not inputs.`;
+    const why = `Highest expected points: <b>${f1(best.p)}</b>. Built from expected goals and assists, minutes and opponent strength. Ownership and captaincy are not inputs.`;
     const lens = pos === 'ahead' && shield !== best ? `<span class="lens">Scenario lens (crowd data): leading <bdi>${esc(LG.data.name)}</bdi>? <b>${esc(shield.e.web_name)}</b> is the most-owned option within 1 pt, which limits a rival's haul against you.</span>` : pos === 'behind' && att !== best ? `<span class="lens">Scenario lens (crowd data): chasing in <bdi>${esc(LG.data.name)}</bdi>? <b>${esc(att.e.web_name)}</b> is worth ${f1(att.gain)} vs the field against ${f1(best.gain)}.</span>` : '';
     const cur = PLAN.cap && PLAN.cap.e;
     const card = (r, tag) => `<div class="capc ${r === pick ? 'rec' : ''}"><div class="ck">${kitImg(T[r.e.team].short_name, r.e.element_type === 1, 66, 'capk')}</div><div class="cm"><b>${esc(r.e.web_name)}${tag ? ` <span class="ctag">${tag}</span>` : ''}</b><small>${T[r.e.team].short_name} · ${fxCell(A, r.e.team, g0)}</small></div>
@@ -5935,7 +6047,13 @@ ${ps.length ? `<h3 class="psh">Previous seasons</h3><div class="tw"><table><thea
 <div class="pxr sub"><span><b>From his underlying numbers</b><small>his team expects ${avg((c) => c.lf).toFixed(2)} goals per match</small></span><i>${raw.toFixed(2)}</i></div>
 <div class="pxr"><span><b>Form and fixture check</b><small>25% weight on his points per game and form, scaled by fixture difficulty</small></span><i class="${mix - raw >= 0 ? 'up' : 'dn'}">${sg(mix - raw)}</i></div>
 ${Math.abs(c4 - 1) > 0.001 ? `<div class="pxr"><span><b>Tune-up</b><small>${et === 1 ? 'goalkeepers' : et === 2 ? 'defenders' : et === 3 ? 'midfielders' : 'forwards'} ×${c4.toFixed(2)}, from projected vs real points so far</small></span><i class="${fin - mix >= 0 ? 'up' : 'dn'}">${sg(fin - mix)}</i></div>` : ''}
-${(() => { const hb = tuneOn() ? highBeta(et) : 1, f2 = shrinkHi(fin, cs.length, hb); return Math.abs(f2 - fin) > 0.005 ? `<div class="pxr"><span><b>High-end correction</b><small>the part above 3 pts a match ×${hb.toFixed(2)}: big ${['', 'goalkeeper', 'defender', 'midfielder', 'forward'][et]} projections have come in lower than projected</small></span><i class="dn">${sg(f2 - fin)}</i></div><div class="pxr tot"><span><b>Projection</b></span><i>${f2.toFixed(2)}</i></div>` : `<div class="pxr tot"><span><b>Projection</b></span><i>${fin.toFixed(2)}</i></div>`; })()}</div>
+${(() => { const hb = tuneOn() ? highBeta(et) : 1, f2 = shrinkHi(fin, cs.length, hb), lb = A.MODEL4.LABF && A.MODEL4.LABF[e.id] && A.MODEL4.LABF[e.id][k];
+      const hiRow = Math.abs(f2 - fin) > 0.005 ? `<div class="pxr"><span><b>High-end correction</b><small>the part above 3 pts a match ×${hb.toFixed(2)}: big ${['', 'goalkeeper', 'defender', 'midfielder', 'forward'][et]} projections have come in lower than projected</small></span><i class="dn">${sg(f2 - fin)}</i></div>` : '';
+      if (!lb) return `${hiRow}<div class="pxr tot"><span><b>Projection</b></span><i>${(hiRow ? f2 : fin).toFixed(2)}</i></div>`;
+      // lab corrections (signed calib v2): each factor with its own share of the change, in the order they are applied
+      const w = (f) => lb.fx.reduce((a, x) => a + x.s * f(x), 0), a1 = w((x) => x.p), a2 = w((x) => x.p * x.h), a3 = w((x) => x.p * x.h * x.hi), pre = lb.pre, fm = (v) => v.toFixed(2), mp = cs.find((c) => c.mp), mq = mp && mp.mp;
+      const ln = (l, d, v, x) => `<div class="pxr"><span><b>${l}</b><small>${d}</small></span><i class="${x > 0.005 ? 'up' : x < -0.005 ? 'dn' : ''}">${v}</i></div>`;
+      return `${hiRow}${ln('Lab: position', `${['', 'goalkeepers', 'defenders', 'midfielders', 'forwards'][et]} ×${fm(a1)}, measured by the accuracy lab`, sg(pre * (a1 - 1)), a1 - 1)}${ln('Lab: home or away', `${opp} ×${fm(a1 ? a2 / a1 : 1)}`, sg(pre * (a2 - a1)), a2 - a1)}${ln('Lab: high-end', `projections of this size ×${fm(a2 ? a3 / a2 : 1)}`, sg(pre * (a3 - a2)), a3 - a2)}${mq ? ln('Lab: minutes profile', `starts ${pc(mq.ps)} of the time he is available, off before 60 min ${pc(mq.early)} of starts, comes on from the bench ${pc(mq.cameo)}; already inside Playing time`, '—', 0) : ''}<div class="pxr tot"><span><b>Projection</b></span><i>${A.P(e, g).toFixed(2)}</i></div>`; })()}</div>
 <p class="muted fine">Expected values: he scores either 0 or 5+ for a goal, so a single week can land far from this.</p></details>`;
   }
   function closePlayerPage() { const pg = $('#ppage'); if (pg) pg.hidden = true; }
