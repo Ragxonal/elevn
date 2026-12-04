@@ -1,10 +1,10 @@
 {
-  "version": "3.87",
-  "date": "2026-11-28",
-  "notes": "Fixture chips fit the name plate; points slider and Plan ahead removed; smooth full-size waving flags on player pages.",
+  "version": "3.88",
+  "date": "2026-12-04",
+  "notes": "Lighter and faster: unused code and styles removed (no visible change); TV label says when the beIN channel number is unavailable.",
   "files": {
-    "apk": "dist/Elevn-Android-v3-87.apk",
-    "zip": "dist/Elevn-Chrome-v3-87.zip",
+    "apk": "dist/Elevn-Android-v3-88.apk",
+    "zip": "dist/Elevn-Chrome-v3-88.zip",
     "userscript": "dist/Elevn.user.js"
   }
 }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Elevn – FPL assistant
 // @description  Elevn, your Fantasy Premier League assistant: squad, transfers, captain, chips, leagues, news.
-// @version      3.87.0
+// @version      3.88.0
 // @match        https://fantasy.premierleague.com/*
 // @run-at       document-idle
 // @noframes
@@ -19,4357 +19,7 @@ if (window.__fplA) return; window.__fplA = 1;
 // Stand-in for the Chrome extension API (no extension id, so alerts use in-panel toasts)
 const chrome = { runtime: { sendMessage() {}, onMessage: { addListener() {} } } };
 const runFplAnalyst = async () => {
-  const ELEVN_VER = '3.87';
-  // v3.45: exact squad optimiser (javascript-lp-solver 1.0.3, Unlicense). Built in, created on first use.
-  let LPS_ = null; const LPS = () => LPS_ || (LPS_ = (function () {
-var solver = (function () {
-    'use strict';
-
-    /**
-     * Represents a solution to a linear programming problem.
-     */
-    class Solution {
-        constructor(tableau, evaluation, feasible, bounded) {
-            this.feasible = feasible;
-            this.evaluation = evaluation;
-            this.bounded = bounded;
-            this._tableau = tableau;
-            this.solutionSet = {};
-        }
-        /**
-         * Generate the solution set mapping variable IDs to their values.
-         */
-        generateSolutionSet() {
-            const solutionSet = {};
-            const tableau = this._tableau;
-            const varIndexByRow = tableau.varIndexByRow;
-            const variablesPerIndex = tableau.variablesPerIndex;
-            const matrix = tableau.matrix;
-            const width = tableau.width;
-            const rhsColumn = tableau.rhsColumn;
-            const lastRow = tableau.height - 1;
-            const roundingCoeff = Math.round(1 / tableau.precision);
-            for (let r = 1; r <= lastRow; r += 1) {
-                const varIndex = varIndexByRow[r];
-                const variable = variablesPerIndex[varIndex];
-                if (variable === undefined || variable.isSlack === true) {
-                    continue;
-                }
-                const varValue = matrix[r * width + rhsColumn];
-                solutionSet[variable.id] =
-                    Math.round((Number.EPSILON + varValue) * roundingCoeff) / roundingCoeff;
-            }
-            return solutionSet;
-        }
-    }
-    /**
-     * Represents a solution to a mixed-integer programming problem.
-     * Extends Solution with branch-and-cut iteration tracking.
-     */
-    class MilpSolution extends Solution {
-        constructor(tableau, evaluation, feasible, bounded, branchAndCutIterations) {
-            super(tableau, evaluation, feasible, bounded);
-            this.iter = branchAndCutIterations;
-        }
-    }
-
-    class BranchMinHeap {
-        constructor(initialCapacity = 64) {
-            this.heap = new Array(initialCapacity);
-            this.size = 0;
-            this.seqCounter = 0;
-            this.pool = new Array(64);
-            this.poolSize = 0;
-        }
-        allocEntry(branch, seq) {
-            if (this.poolSize > 0) {
-                const entry = this.pool[--this.poolSize];
-                entry.branch = branch;
-                entry.seq = seq;
-                return entry;
-            }
-            return { branch, seq };
-        }
-        freeEntry(entry) {
-            if (this.poolSize < 256) {
-                this.pool[this.poolSize++] = entry;
-            }
-        }
-        get length() {
-            return this.size;
-        }
-        isEmpty() {
-            return this.size === 0;
-        }
-        clear() {
-            this.size = 0;
-            this.seqCounter = 0;
-        }
-        // Compare: returns true if a should be before b (a has higher priority)
-        isBefore(a, b) {
-            if (a.branch.relaxedEvaluation !== b.branch.relaxedEvaluation) {
-                return a.branch.relaxedEvaluation < b.branch.relaxedEvaluation;
-            }
-            // LIFO tie-breaking: higher seq (more recent) comes first
-            return a.seq > b.seq;
-        }
-        push(branch) {
-            const heap = this.heap;
-            let idx = this.size;
-            this.size++;
-            // Grow if needed
-            if (idx >= heap.length) {
-                heap.length = heap.length * 2;
-            }
-            const entry = this.allocEntry(branch, this.seqCounter++);
-            // Bubble up
-            while (idx > 0) {
-                const parentIdx = (idx - 1) >> 1;
-                const parent = heap[parentIdx];
-                if (!this.isBefore(entry, parent)) {
-                    break;
-                }
-                heap[idx] = parent;
-                idx = parentIdx;
-            }
-            heap[idx] = entry;
-        }
-        pop() {
-            if (this.size === 0) {
-                return undefined;
-            }
-            const heap = this.heap;
-            const poppedEntry = heap[0];
-            const result = poppedEntry.branch;
-            this.size--;
-            // Return entry to pool
-            this.freeEntry(poppedEntry);
-            if (this.size === 0) {
-                return result;
-            }
-            // Move last element to root and bubble down
-            const last = heap[this.size];
-            let idx = 0;
-            const halfSize = this.size >> 1;
-            while (idx < halfSize) {
-                let childIdx = (idx << 1) + 1;
-                let child = heap[childIdx];
-                const rightIdx = childIdx + 1;
-                if (rightIdx < this.size && this.isBefore(heap[rightIdx], child)) {
-                    childIdx = rightIdx;
-                    child = heap[rightIdx];
-                }
-                if (!this.isBefore(child, last)) {
-                    break;
-                }
-                heap[idx] = child;
-                idx = childIdx;
-            }
-            heap[idx] = last;
-            return result;
-        }
-        peek() {
-            return this.size > 0 ? this.heap[0].branch : undefined;
-        }
-    }
-
-    function createCut$2(type, varIndex, value) {
-        return { type, varIndex, value };
-    }
-    function createBranch$2(relaxedEvaluation, cuts) {
-        return { relaxedEvaluation, cuts };
-    }
-    function createBranchAndCutService() {
-        const applyCuts = (tableau, branchingCuts) => {
-            var _a;
-            tableau.restore();
-            tableau.addCutConstraints(branchingCuts);
-            tableau.simplex();
-            if ((_a = tableau.model) === null || _a === void 0 ? void 0 : _a.useMIRCuts) {
-                // Optimization: reuse previous "after" as next "before" to avoid redundant computation
-                let fractionalVolume = tableau.computeFractionalVolume(true);
-                while (fractionalVolume > 0) {
-                    tableau.applyMIRCuts();
-                    tableau.simplex();
-                    const fractionalVolumeAfter = tableau.computeFractionalVolume(true);
-                    if (fractionalVolumeAfter >= 0.9 * fractionalVolume) {
-                        break;
-                    }
-                    fractionalVolume = fractionalVolumeAfter;
-                }
-            }
-        };
-        const branchAndCut = (tableau) => {
-            var _a, _b, _c, _d, _e;
-            const branches = new BranchMinHeap();
-            let iterations = 0;
-            const tolerance = (_b = (_a = tableau.model) === null || _a === void 0 ? void 0 : _a.tolerance) !== null && _b !== void 0 ? _b : 0;
-            let toleranceFlag = true;
-            let terminalTime = 1e99;
-            if ((_c = tableau.model) === null || _c === void 0 ? void 0 : _c.timeout) {
-                terminalTime = Date.now() + tableau.model.timeout;
-            }
-            let bestEvaluation = Infinity;
-            let bestBranch = null;
-            const bestOptionalObjectivesEvaluations = [];
-            // Cache optionalObjectives reference to avoid repeated property lookups in hot loop
-            const optionalObjectives = tableau.optionalObjectives;
-            const nOptionalObjectives = optionalObjectives.length;
-            for (let oInit = 0; oInit < nOptionalObjectives; oInit += 1) {
-                bestOptionalObjectivesEvaluations.push(Infinity);
-            }
-            const branch = createBranch$2(-Infinity, []);
-            let acceptableThreshold;
-            branches.push(branch);
-            while (!branches.isEmpty() && toleranceFlag === true && Date.now() < terminalTime) {
-                if ((_d = tableau.model) === null || _d === void 0 ? void 0 : _d.isMinimization) {
-                    acceptableThreshold = tableau.bestPossibleEval * (1 + tolerance);
-                }
-                else {
-                    acceptableThreshold = tableau.bestPossibleEval * (1 - tolerance);
-                }
-                if (tolerance > 0) {
-                    if (bestEvaluation < acceptableThreshold) {
-                        toleranceFlag = false;
-                    }
-                }
-                const activeBranch = branches.pop();
-                if (activeBranch.relaxedEvaluation >= bestEvaluation) {
-                    continue;
-                }
-                const cuts = activeBranch.cuts;
-                applyCuts(tableau, cuts);
-                iterations++;
-                if (tableau.feasible === false) {
-                    continue;
-                }
-                const evaluation = tableau.evaluation;
-                if (evaluation > bestEvaluation) {
-                    continue;
-                }
-                if (evaluation === bestEvaluation) {
-                    let isCurrentEvaluationWorse = true;
-                    for (let o = 0; o < nOptionalObjectives; o += 1) {
-                        const currentCost = optionalObjectives[o].reducedCosts[0];
-                        const bestCost = bestOptionalObjectivesEvaluations[o];
-                        if (currentCost > bestCost) {
-                            break;
-                        }
-                        else if (currentCost < bestCost) {
-                            isCurrentEvaluationWorse = false;
-                            break;
-                        }
-                    }
-                    if (isCurrentEvaluationWorse) {
-                        continue;
-                    }
-                }
-                if (tableau.isIntegral() === true) {
-                    tableau.__isIntegral = true;
-                    if (iterations === 1) {
-                        tableau.branchAndCutIterations = iterations;
-                        return;
-                    }
-                    bestBranch = activeBranch;
-                    bestEvaluation = evaluation;
-                    for (let oCopy = 0; oCopy < nOptionalObjectives; oCopy += 1) {
-                        bestOptionalObjectivesEvaluations[oCopy] =
-                            optionalObjectives[oCopy].reducedCosts[0];
-                    }
-                    if ((_e = tableau.model) === null || _e === void 0 ? void 0 : _e.keep_solutions) {
-                        const nowSolution = tableau.model.tableau.getSolution();
-                        const store = nowSolution.generateSolutionSet();
-                        store.result = nowSolution.evaluation;
-                        if (!tableau.model.solutions) {
-                            tableau.model.solutions = [];
-                        }
-                        tableau.model.solutions.push(store);
-                    }
-                }
-                else {
-                    if (iterations === 1) {
-                        tableau.save();
-                    }
-                    const variable = tableau.getMostFractionalVar();
-                    const varIndex = variable.index;
-                    const varValue = variable.value;
-                    const cutsHigh = [];
-                    const cutsLow = [];
-                    const nCuts = cuts.length;
-                    for (let c = 0; c < nCuts; c += 1) {
-                        const cut = cuts[c];
-                        if (cut.varIndex === varIndex) {
-                            if (cut.type === "min") {
-                                cutsLow.push(cut);
-                            }
-                            else {
-                                cutsHigh.push(cut);
-                            }
-                        }
-                        else {
-                            cutsHigh.push(cut);
-                            cutsLow.push(cut);
-                        }
-                    }
-                    const cutHigh = createCut$2("min", varIndex, Math.ceil(varValue));
-                    cutsHigh.push(cutHigh);
-                    const cutLow = createCut$2("max", varIndex, Math.floor(varValue));
-                    cutsLow.push(cutLow);
-                    branches.push(createBranch$2(evaluation, cutsHigh));
-                    branches.push(createBranch$2(evaluation, cutsLow));
-                }
-            }
-            if (bestBranch !== null) {
-                applyCuts(tableau, bestBranch.cuts);
-            }
-            tableau.branchAndCutIterations = iterations;
-        };
-        return { applyCuts, branchAndCut };
-    }
-
-    /**
-     * Optimized cycle detector using hash-based O(1) lookup.
-     * The original checkForCycles was O(n²) - comparing every pair against all others.
-     * This version uses a Map to track where each (leaving,entering) pair occurred,
-     * making duplicate detection O(1) average case.
-     */
-    class CycleDetector {
-        constructor() {
-            this.pairs = [];
-            this.positions = new Map();
-        }
-        add(leaving, entering) {
-            const key = `${leaving}_${entering}`;
-            const pos = this.pairs.length;
-            this.pairs.push([leaving, entering]);
-            const prevPositions = this.positions.get(key);
-            if (prevPositions === undefined) {
-                this.positions.set(key, [pos]);
-                return [];
-            }
-            // Check if any previous occurrence starts a repeating cycle
-            for (const startPos of prevPositions) {
-                const cycleLength = pos - startPos;
-                // Need at least cycleLength more elements to verify
-                if (cycleLength > this.pairs.length - pos) {
-                    continue;
-                }
-                let cycleFound = true;
-                for (let i = 1; i < cycleLength && startPos + cycleLength + i < this.pairs.length; i++) {
-                    const p1 = this.pairs[startPos + i];
-                    const p2 = this.pairs[startPos + cycleLength + i];
-                    if (p1[0] !== p2[0] || p1[1] !== p2[1]) {
-                        cycleFound = false;
-                        break;
-                    }
-                }
-                if (cycleFound) {
-                    return [startPos, cycleLength];
-                }
-            }
-            prevPositions.push(pos);
-            return [];
-        }
-    }
-    function simplex() {
-        this.bounded = true;
-        this.phase1();
-        if (this.feasible === true) {
-            this.phase2();
-        }
-        return this;
-    }
-    /**
-     * Dual simplex algorithm for warm-starting after adding constraints.
-     *
-     * Use when: The current solution is dual feasible (reduced costs valid) but
-     * may be primal infeasible (some RHS values negative). This is common after
-     * adding bound constraints in branch-and-cut.
-     *
-     * Algorithm:
-     * 1. Find a basic variable with negative value (leaving variable)
-     * 2. Find entering variable using dual ratio test
-     * 3. Pivot to restore primal feasibility
-     * 4. Repeat until all basic variables are non-negative
-     *
-     * @returns Number of iterations, or -1 if dual infeasible
-     */
-    function dualSimplex() {
-        const matrix = this.matrix;
-        const width = this.width;
-        const rhsColumn = this.rhsColumn;
-        const lastColumn = width - 1;
-        const lastRow = this.height - 1;
-        const precision = this.precision;
-        const negPrecision = -precision;
-        let iterations = 0;
-        const maxIterations = 10000; // Safety limit
-        while (iterations < maxIterations) {
-            // Step 1: Find leaving variable (row with most negative RHS)
-            let leavingRow = 0;
-            let minRHS = negPrecision;
-            for (let r = 1; r <= lastRow; r++) {
-                const rhsValue = matrix[r * width + rhsColumn];
-                if (rhsValue < minRHS) {
-                    minRHS = rhsValue;
-                    leavingRow = r;
-                }
-            }
-            // If no negative RHS, we're primal feasible - done!
-            if (leavingRow === 0) {
-                this.feasible = true;
-                this.setEvaluation();
-                return iterations;
-            }
-            // Step 2: Find entering variable using dual ratio test
-            // For each non-basic variable j with a_ij < 0 (negative coefficient in leaving row),
-            // compute ratio = reduced_cost[j] / |a_ij|
-            // Choose the one with minimum ratio (to maintain dual feasibility)
-            let enteringColumn = 0;
-            let minRatio = Infinity;
-            const leavingRowOffset = leavingRow * width;
-            for (let c = 1; c <= lastColumn; c++) {
-                const coefficient = matrix[leavingRowOffset + c];
-                // Only consider columns with negative coefficient in leaving row
-                if (coefficient < negPrecision) {
-                    // Reduced cost is in row 0 (cost row)
-                    const reducedCost = matrix[c];
-                    // For minimization, reduced costs should be >= 0 for optimality
-                    // Ratio test: reducedCost / |coefficient|
-                    if (reducedCost >= negPrecision) {
-                        const ratio = reducedCost / -coefficient;
-                        if (ratio < minRatio) {
-                            minRatio = ratio;
-                            enteringColumn = c;
-                        }
-                    }
-                }
-            }
-            // If no entering column found, the problem is dual infeasible (primal unbounded)
-            if (enteringColumn === 0) {
-                this.feasible = false;
-                return -1;
-            }
-            // Step 3: Pivot
-            this.pivot(leavingRow, enteringColumn);
-            iterations++;
-        }
-        // Hit iteration limit - something went wrong
-        this.feasible = false;
-        return iterations;
-    }
-    function phase1() {
-        const debugCheckForCycles = this.model.checkForCycles;
-        const cycleDetector = debugCheckForCycles ? new CycleDetector() : null;
-        const matrix = this.matrix;
-        const width = this.width;
-        const rhsColumn = this.rhsColumn;
-        const lastColumn = this.width - 1;
-        const lastRow = this.height - 1;
-        const precision = this.precision;
-        const negPrecision = -precision;
-        // Cache arrays for faster access in hot loops
-        const unrestrictedVars = this.unrestrictedVars;
-        const varIndexByRow = this.varIndexByRow;
-        const varIndexByCol = this.varIndexByCol;
-        // Anti-cycling: on degenerate problems, the max-quotient pivot rule
-        // can oscillate, corrupting the matrix. We detect stalling early
-        // (after SAVE_THRESHOLD iterations without RHS improvement) and save
-        // the matrix state. If still stuck after maxQuotientLimit iterations,
-        // we restore the clean matrix and switch to Bland's rule. The lazy
-        // save avoids the copy cost on the vast majority of phase1 calls
-        // that converge quickly.
-        const SAVE_THRESHOLD = 10;
-        const maxQuotientLimit = Math.max(lastRow, lastColumn);
-        let iterations = 0;
-        let useBland = false;
-        let initialRHS = -Infinity;
-        let savedMatrix = null;
-        let savedVarIndexByRow = null;
-        let savedVarIndexByCol = null;
-        let savedRowByVarIndex = null;
-        let savedColByVarIndex = null;
-        while (true) {
-            // Find leaving row (most negative RHS among restricted basic vars).
-            // Unrestricted variables can validly have negative values, so rows
-            // where the basic variable is unrestricted are not infeasible.
-            let leavingRowIndex = 0;
-            let rhsValue = negPrecision;
-            for (let r = 1; r <= lastRow; r++) {
-                if (unrestrictedVars[varIndexByRow[r]] === true)
-                    continue;
-                const value = matrix[r * width + rhsColumn];
-                if (value < rhsValue) {
-                    rhsValue = value;
-                    leavingRowIndex = r;
-                }
-            }
-            if (leavingRowIndex === 0) {
-                this.feasible = true;
-                return iterations;
-            }
-            // Detect non-convergence and apply anti-cycling.
-            if (!useBland && iterations > 0 && rhsValue <= initialRHS) {
-                if (iterations >= SAVE_THRESHOLD && savedMatrix === null) {
-                    // Stalling detected: save matrix for potential rollback
-                    savedMatrix = matrix.slice();
-                    savedVarIndexByRow = varIndexByRow.slice();
-                    savedVarIndexByCol = varIndexByCol.slice();
-                    savedRowByVarIndex = this.rowByVarIndex.slice();
-                    savedColByVarIndex = this.colByVarIndex.slice();
-                }
-                if (iterations >= maxQuotientLimit) {
-                    // Still stuck after generous budget: restore and switch
-                    useBland = true;
-                    if (savedMatrix) {
-                        matrix.set(savedMatrix);
-                        for (let i = 0; i < savedVarIndexByRow.length; i++) {
-                            varIndexByRow[i] = savedVarIndexByRow[i];
-                        }
-                        for (let i = 0; i < savedVarIndexByCol.length; i++) {
-                            varIndexByCol[i] = savedVarIndexByCol[i];
-                        }
-                        for (let i = 0; i < savedRowByVarIndex.length; i++) {
-                            this.rowByVarIndex[i] = savedRowByVarIndex[i];
-                        }
-                        for (let i = 0; i < savedColByVarIndex.length; i++) {
-                            this.colByVarIndex[i] = savedColByVarIndex[i];
-                        }
-                        iterations = 0;
-                        continue;
-                    }
-                }
-            }
-            if (iterations === 0) {
-                initialRHS = rhsValue;
-            }
-            // Find entering column.
-            // Prefer columns with negative coefficient in leaving row (these directly
-            // fix the infeasibility by making RHS positive after pivot).
-            // Only fall back to unrestricted variables with positive coefficient when
-            // no negative coefficient column exists - this "swaps" the infeasibility
-            // to an unrestricted variable (which is allowed to be negative).
-            let enteringColumn = 0;
-            const leavingRowOffset = leavingRowIndex * width;
-            if (useBland) {
-                // Bland's rule: pick the first eligible column (smallest index).
-                // First pass: negative coefficients only (directly fix infeasibility)
-                for (let c = 1; c <= lastColumn; c++) {
-                    const coefficient = matrix[leavingRowOffset + c];
-                    if (coefficient < negPrecision) {
-                        enteringColumn = c;
-                        break;
-                    }
-                }
-                // Fallback: unrestricted with non-zero coefficient (swap infeasibility)
-                if (enteringColumn === 0) {
-                    for (let c = 1; c <= lastColumn; c++) {
-                        const coefficient = matrix[leavingRowOffset + c];
-                        if (unrestrictedVars[varIndexByCol[c]] === true &&
-                            (coefficient < negPrecision || coefficient > precision)) {
-                            enteringColumn = c;
-                            break;
-                        }
-                    }
-                }
-            }
-            else {
-                // Max-quotient rule: faster in practice but can oscillate on
-                // degenerate problems.
-                // First pass: negative coefficients only
-                let maxQuotient = -Infinity;
-                for (let c = 1; c <= lastColumn; c++) {
-                    const coefficient = matrix[leavingRowOffset + c];
-                    if (coefficient < negPrecision) {
-                        const quotient = -matrix[c] / coefficient;
-                        if (maxQuotient < quotient) {
-                            maxQuotient = quotient;
-                            enteringColumn = c;
-                        }
-                    }
-                }
-                // Fallback: unrestricted with non-zero coefficient
-                if (enteringColumn === 0) {
-                    for (let c = 1; c <= lastColumn; c++) {
-                        const coefficient = matrix[leavingRowOffset + c];
-                        if (unrestrictedVars[varIndexByCol[c]] === true &&
-                            (coefficient < negPrecision || coefficient > precision)) {
-                            enteringColumn = c;
-                            break;
-                        }
-                    }
-                }
-            }
-            if (enteringColumn === 0) {
-                this.feasible = false;
-                return iterations;
-            }
-            if (cycleDetector) {
-                const cycleData = cycleDetector.add(varIndexByRow[leavingRowIndex], varIndexByCol[enteringColumn]);
-                if (cycleData.length > 0) {
-                    this.model.messages.push("Cycle in phase 1");
-                    this.model.messages.push("Start :" + cycleData[0]);
-                    this.model.messages.push("Length :" + cycleData[1]);
-                    this.feasible = false;
-                    return iterations;
-                }
-            }
-            this.pivot(leavingRowIndex, enteringColumn);
-            iterations += 1;
-        }
-    }
-    function phase2() {
-        const debugCheckForCycles = this.model.checkForCycles;
-        const cycleDetector = debugCheckForCycles ? new CycleDetector() : null;
-        const matrix = this.matrix;
-        const width = this.width;
-        const rhsColumn = this.rhsColumn;
-        const lastColumn = this.width - 1;
-        const lastRow = this.height - 1;
-        const precision = this.precision;
-        const negPrecision = -precision;
-        const nOptionalObjectives = this.optionalObjectives.length;
-        let optionalCostsColumns = null;
-        // Cache arrays for faster access in hot loops
-        const unrestrictedVars = this.unrestrictedVars;
-        const varIndexByCol = this.varIndexByCol;
-        const varIndexByRow = this.varIndexByRow;
-        // Note: costRowIndex is always 0, so we access matrix[c] directly
-        let iterations = 0;
-        let reducedCost;
-        let unrestricted;
-        // Anti-cycling for phase 2: if the objective stalls (no meaningful
-        // improvement over several hundred iterations), the simplex is
-        // cycling through degenerate vertices. Switch to Bland's rule which
-        // guarantees termination in exact arithmetic. In floating-point,
-        // even Bland's can cycle indefinitely, so we also impose a limit:
-        // if Bland's runs for lastRow iterations without improving the
-        // objective, we accept the current solution as optimal.
-        const PHASE2_WINDOW = 100;
-        const PHASE2_STALE_LIMIT = 5; // consecutive stale windows before switching
-        let useBland = false;
-        let windowStartObj = matrix[rhsColumn];
-        let staleWindows = 0;
-        let blandStartIter = 0;
-        let blandStartObj = 0;
-        // Partial pricing setup
-        // Batch size: use configured value or auto-compute (sqrt of columns, min 50, max 500)
-        const nColumns = lastColumn;
-        const batchSize = this.pricingBatchSize > 0
-            ? this.pricingBatchSize
-            : Math.min(500, Math.max(50, Math.floor(Math.sqrt(nColumns))));
-        // For small problems, just scan everything (no benefit from partial pricing)
-        const usePartialPricing = nColumns > batchSize * 2;
-        while (true) {
-            if (nOptionalObjectives > 0) {
-                optionalCostsColumns = [];
-            }
-            // Detect degenerate cycling: check every WINDOW iterations
-            // whether the objective has made meaningful progress.
-            if (!useBland && iterations > 0 && iterations % PHASE2_WINDOW === 0) {
-                const currentObj = matrix[rhsColumn];
-                const delta = Math.abs(currentObj - windowStartObj);
-                const scale = Math.max(1, Math.abs(windowStartObj));
-                if (delta / scale < 1e-10) {
-                    staleWindows++;
-                    if (staleWindows >= PHASE2_STALE_LIMIT) {
-                        useBland = true;
-                        blandStartIter = iterations;
-                        blandStartObj = currentObj;
-                    }
-                }
-                else {
-                    staleWindows = 0;
-                }
-                windowStartObj = currentObj;
-            }
-            // Bland's termination: in floating-point arithmetic, Bland's rule
-            // can cycle through degenerate bases indefinitely. If it hasn't
-            // improved the objective after lastRow pivots, accept the current
-            // solution (reduced costs are within floating-point noise of zero).
-            if (useBland && iterations - blandStartIter > lastRow) {
-                const currentObj = matrix[rhsColumn];
-                const delta = Math.abs(currentObj - blandStartObj);
-                const scale = Math.max(1, Math.abs(blandStartObj));
-                if (delta / scale < 1e-10) {
-                    this.setEvaluation();
-                    this.simplexIters += 1;
-                    return iterations;
-                }
-                // Objective did improve; reset the counter
-                blandStartIter = iterations;
-                blandStartObj = currentObj;
-            }
-            let enteringColumn = 0;
-            let enteringValue = precision;
-            let isReducedCostNegative = false;
-            if (useBland) {
-                // Bland's rule: pick first eligible column (smallest index)
-                for (let c = 1; c <= lastColumn; c++) {
-                    reducedCost = matrix[c];
-                    unrestricted = unrestrictedVars[varIndexByCol[c]] === true;
-                    if (unrestricted && reducedCost < 0) {
-                        enteringColumn = c;
-                        enteringValue = -reducedCost;
-                        isReducedCostNegative = true;
-                        break;
-                    }
-                    if (reducedCost > precision) {
-                        enteringColumn = c;
-                        enteringValue = reducedCost;
-                        isReducedCostNegative = false;
-                        break;
-                    }
-                }
-            }
-            else if (usePartialPricing) {
-                // Partial pricing: scan columns in batches
-                const startBatch = this.pricingBatchStart;
-                let batchesScanned = 0;
-                const totalBatches = Math.ceil(nColumns / batchSize);
-                // Scan batches until we find an improving column or exhaust all batches
-                while (enteringColumn === 0 && batchesScanned < totalBatches) {
-                    const batchStart = this.pricingBatchStart;
-                    const batchEnd = Math.min(batchStart + batchSize - 1, lastColumn);
-                    for (let c = batchStart; c <= batchEnd; c++) {
-                        reducedCost = matrix[c]; // costRowOffset is 0
-                        unrestricted = unrestrictedVars[varIndexByCol[c]] === true;
-                        if (nOptionalObjectives > 0 &&
-                            negPrecision < reducedCost &&
-                            reducedCost < precision) {
-                            optionalCostsColumns === null || optionalCostsColumns === void 0 ? void 0 : optionalCostsColumns.push(c);
-                            continue;
-                        }
-                        if (unrestricted && reducedCost < 0) {
-                            if (-reducedCost > enteringValue) {
-                                enteringValue = -reducedCost;
-                                enteringColumn = c;
-                                isReducedCostNegative = true;
-                            }
-                            continue;
-                        }
-                        if (reducedCost > enteringValue) {
-                            enteringValue = reducedCost;
-                            enteringColumn = c;
-                            isReducedCostNegative = false;
-                        }
-                    }
-                    // Move to next batch (wrap around)
-                    this.pricingBatchStart = batchEnd >= lastColumn ? 1 : batchEnd + 1;
-                    batchesScanned++;
-                }
-                // Reset batch start if we found an improving column
-                if (enteringColumn !== 0) {
-                    this.pricingBatchStart = startBatch;
-                }
-            }
-            else {
-                // Full pricing for small problems
-                for (let c = 1; c <= lastColumn; c++) {
-                    reducedCost = matrix[c]; // costRowOffset is 0
-                    unrestricted = unrestrictedVars[varIndexByCol[c]] === true;
-                    if (nOptionalObjectives > 0 &&
-                        negPrecision < reducedCost &&
-                        reducedCost < precision) {
-                        optionalCostsColumns === null || optionalCostsColumns === void 0 ? void 0 : optionalCostsColumns.push(c);
-                        continue;
-                    }
-                    if (unrestricted && reducedCost < 0) {
-                        if (-reducedCost > enteringValue) {
-                            enteringValue = -reducedCost;
-                            enteringColumn = c;
-                            isReducedCostNegative = true;
-                        }
-                        continue;
-                    }
-                    if (reducedCost > enteringValue) {
-                        enteringValue = reducedCost;
-                        enteringColumn = c;
-                        isReducedCostNegative = false;
-                    }
-                }
-            }
-            if (nOptionalObjectives > 0) {
-                let o = 0;
-                while (enteringColumn === 0 &&
-                    optionalCostsColumns &&
-                    optionalCostsColumns.length > 0 &&
-                    o < nOptionalObjectives) {
-                    const optionalCostsColumns2 = [];
-                    const reducedCosts = this.optionalObjectives[o].reducedCosts;
-                    enteringValue = precision;
-                    for (let i = 0; i < optionalCostsColumns.length; i++) {
-                        const c = optionalCostsColumns[i];
-                        reducedCost = reducedCosts[c];
-                        unrestricted = unrestrictedVars[varIndexByCol[c]] === true;
-                        if (negPrecision < reducedCost && reducedCost < precision) {
-                            optionalCostsColumns2.push(c);
-                            continue;
-                        }
-                        if (unrestricted && reducedCost < 0) {
-                            if (-reducedCost > enteringValue) {
-                                enteringValue = -reducedCost;
-                                enteringColumn = c;
-                                isReducedCostNegative = true;
-                            }
-                            continue;
-                        }
-                        if (reducedCost > enteringValue) {
-                            enteringValue = reducedCost;
-                            enteringColumn = c;
-                            isReducedCostNegative = false;
-                        }
-                    }
-                    optionalCostsColumns = optionalCostsColumns2;
-                    o += 1;
-                }
-            }
-            if (enteringColumn === 0) {
-                this.setEvaluation();
-                this.simplexIters += 1;
-                return iterations;
-            }
-            let leavingRow = 0;
-            let minQuotient = Infinity;
-            for (let r = 1; r <= lastRow; r++) {
-                const rowOffset = r * width;
-                const rhsValue = matrix[rowOffset + rhsColumn];
-                const colValue = matrix[rowOffset + enteringColumn];
-                if (negPrecision < colValue && colValue < precision) {
-                    continue;
-                }
-                if (colValue > 0 && precision > rhsValue && rhsValue > negPrecision) {
-                    minQuotient = 0;
-                    leavingRow = r;
-                    break;
-                }
-                const quotient = isReducedCostNegative ? -rhsValue / colValue : rhsValue / colValue;
-                if (quotient > precision && minQuotient > quotient) {
-                    minQuotient = quotient;
-                    leavingRow = r;
-                }
-            }
-            if (minQuotient === Infinity) {
-                this.evaluation = -Infinity;
-                this.bounded = false;
-                this.unboundedVarIndex = varIndexByCol[enteringColumn];
-                return iterations;
-            }
-            if (cycleDetector) {
-                const cycleData = cycleDetector.add(varIndexByRow[leavingRow], varIndexByCol[enteringColumn]);
-                if (cycleData.length > 0) {
-                    this.model.messages.push("Cycle in phase 2");
-                    this.model.messages.push("Start :" + cycleData[0]);
-                    this.model.messages.push("Length :" + cycleData[1]);
-                    this.feasible = false;
-                    return iterations;
-                }
-            }
-            this.pivot(leavingRow, enteringColumn);
-            iterations += 1;
-        }
-    }
-    // Pre-allocated typed arrays for pivot optimization (better cache performance)
-    let nonZeroColumns = new Int32Array(1024);
-    let pivotRowCache = new Float64Array(1024);
-    function pivot(pivotRowIndex, pivotColumnIndex) {
-        const matrix = this.matrix;
-        const width = this.width;
-        // Ensure work arrays are large enough
-        if (width > nonZeroColumns.length) {
-            nonZeroColumns = new Int32Array(width * 2);
-            pivotRowCache = new Float64Array(width * 2);
-        }
-        const pivotRowOffset = pivotRowIndex * width;
-        const quotient = matrix[pivotRowOffset + pivotColumnIndex];
-        const invQuotient = 1 / quotient;
-        const height = this.height;
-        const leavingBasicIndex = this.varIndexByRow[pivotRowIndex];
-        const enteringBasicIndex = this.varIndexByCol[pivotColumnIndex];
-        this.varIndexByRow[pivotRowIndex] = enteringBasicIndex;
-        this.varIndexByCol[pivotColumnIndex] = leavingBasicIndex;
-        this.rowByVarIndex[enteringBasicIndex] = pivotRowIndex;
-        this.rowByVarIndex[leavingBasicIndex] = -1;
-        this.colByVarIndex[enteringBasicIndex] = -1;
-        this.colByVarIndex[leavingBasicIndex] = pivotColumnIndex;
-        // Normalize pivot row, track non-zero columns, and cache values for locality
-        let nNonZeroColumns = 0;
-        for (let c = 0; c < width; c++) {
-            const idx = pivotRowOffset + c;
-            const val = matrix[idx];
-            if (!(val >= -1e-16 && val <= 1e-16)) {
-                const normalized = val / quotient;
-                matrix[idx] = normalized;
-                nonZeroColumns[nNonZeroColumns] = c;
-                pivotRowCache[nNonZeroColumns] = normalized;
-                nNonZeroColumns++;
-            }
-            else {
-                matrix[idx] = 0;
-            }
-        }
-        matrix[pivotRowOffset + pivotColumnIndex] = invQuotient;
-        // Update all other rows using cached pivot row values
-        for (let r = 0; r < height; r++) {
-            if (r !== pivotRowIndex) {
-                const rowOffset = r * width;
-                const pivotColVal = matrix[rowOffset + pivotColumnIndex];
-                if (!(pivotColVal >= -1e-16 && pivotColVal <= 1e-16)) {
-                    const coefficient = pivotColVal;
-                    if (!(coefficient >= -1e-16 && coefficient <= 1e-16)) {
-                        // Use cached pivot row values for better cache locality
-                        for (let i = 0; i < nNonZeroColumns; i++) {
-                            const c = nonZeroColumns[i];
-                            const v0 = pivotRowCache[i];
-                            // Inner zero check is critical for numerical stability
-                            if (!(v0 >= -1e-16 && v0 <= 1e-16)) {
-                                matrix[rowOffset + c] -= coefficient * v0;
-                            }
-                            else if (v0 !== 0) {
-                                // Clean up near-zero values in pivot row
-                                matrix[pivotRowOffset + c] = 0;
-                            }
-                        }
-                        matrix[rowOffset + pivotColumnIndex] = -coefficient / quotient;
-                    }
-                    else if (coefficient !== 0) {
-                        matrix[rowOffset + pivotColumnIndex] = 0;
-                    }
-                }
-            }
-        }
-        // Update optional objectives using cached pivot row values
-        const optionalObjectives = this.optionalObjectives;
-        const nOptionalObjectives = optionalObjectives.length;
-        if (nOptionalObjectives > 0) {
-            for (let o = 0; o < nOptionalObjectives; o++) {
-                const reducedCosts = optionalObjectives[o].reducedCosts;
-                const coefficient = reducedCosts[pivotColumnIndex];
-                if (coefficient !== 0) {
-                    for (let i = 0; i < nNonZeroColumns; i++) {
-                        const c = nonZeroColumns[i];
-                        reducedCosts[c] -= coefficient * pivotRowCache[i];
-                    }
-                    reducedCosts[pivotColumnIndex] = -coefficient * invQuotient;
-                }
-            }
-        }
-    }
-    function checkForCycles(varIndexes) {
-        for (let e1 = 0; e1 < varIndexes.length - 1; e1++) {
-            for (let e2 = e1 + 1; e2 < varIndexes.length; e2++) {
-                const elt1 = varIndexes[e1];
-                const elt2 = varIndexes[e2];
-                if (elt1[0] === elt2[0] && elt1[1] === elt2[1]) {
-                    if (e2 - e1 > varIndexes.length - e2) {
-                        break;
-                    }
-                    let cycleFound = true;
-                    for (let i = 1; i < e2 - e1; i++) {
-                        const tmp1 = varIndexes[e1 + i];
-                        const tmp2 = varIndexes[e2 + i];
-                        if (tmp1[0] !== tmp2[0] || tmp1[1] !== tmp2[1]) {
-                            cycleFound = false;
-                            break;
-                        }
-                    }
-                    if (cycleFound) {
-                        return [e1, e2 - e1];
-                    }
-                }
-            }
-        }
-        return [];
-    }
-
-    class Variable {
-        constructor(id, cost, index, priority) {
-            this.id = id;
-            this.cost = cost;
-            this.index = index;
-            this.value = 0;
-            this.priority = priority;
-        }
-    }
-    class IntegerVariable extends Variable {
-        constructor(id, cost, index, priority) {
-            super(id, cost, index, priority);
-            this.isInteger = true;
-        }
-    }
-    class SlackVariable extends Variable {
-        constructor(id, index) {
-            super(id, 0, index, 0);
-            this.isSlack = true;
-        }
-    }
-    class Term {
-        constructor(variable, coefficient) {
-            this.variable = variable;
-            this.coefficient = coefficient;
-        }
-    }
-    function createRelaxationVariable(model, weight, priority) {
-        if (priority === 0 || priority === "required") {
-            return null;
-        }
-        const normalizedWeight = weight === undefined ? 1 : weight;
-        const normalizedPriority = priority === undefined ? 1 : priority;
-        const actualWeight = model.isMinimization === false ? -normalizedWeight : normalizedWeight;
-        return model.addVariable(actualWeight, "r" + model.relaxationIndex++, false, false, normalizedPriority);
-    }
-    class Constraint {
-        constructor(rhs, isUpperBound, index, model) {
-            this.slack = new SlackVariable("s" + index, index);
-            this.index = index;
-            this.model = model;
-            this.rhs = rhs;
-            this.isUpperBound = isUpperBound;
-            this.terms = [];
-            this.termsByVarIndex = {};
-            this.relaxation = null;
-        }
-        addTerm(coefficient, variable) {
-            const varIndex = variable.index;
-            const term = this.termsByVarIndex[varIndex];
-            if (term === undefined) {
-                // No term for given variable
-                const newTerm = new Term(variable, coefficient);
-                this.termsByVarIndex[varIndex] = newTerm;
-                this.terms.push(newTerm);
-                const signedCoefficient = this.isUpperBound === true ? -coefficient : coefficient;
-                this.model.updateConstraintCoefficient(this, variable, signedCoefficient);
-            }
-            else {
-                // Term for given variable already exists
-                // updating its coefficient
-                const newCoefficient = term.coefficient + coefficient;
-                this.setVariableCoefficient(newCoefficient, variable);
-            }
-            return this;
-        }
-        // TODO: Implement term removal if required by consumers.
-        removeTerm(_term) {
-            return this;
-        }
-        setRightHandSide(newRhs) {
-            if (newRhs !== this.rhs) {
-                let difference = newRhs - this.rhs;
-                if (this.isUpperBound === true) {
-                    difference = -difference;
-                }
-                this.rhs = newRhs;
-                this.model.updateRightHandSide(this, difference);
-            }
-            return this;
-        }
-        setVariableCoefficient(newCoefficient, variable) {
-            const varIndex = variable.index;
-            if (varIndex === -1) {
-                // eslint-disable-next-line no-console
-                console.warn("[Constraint.setVariableCoefficient] Trying to change coefficient of inexistant variable.");
-                return;
-            }
-            const term = this.termsByVarIndex[varIndex];
-            if (term === undefined) {
-                // No term for given variable
-                this.addTerm(newCoefficient, variable);
-            }
-            else if (newCoefficient !== term.coefficient) {
-                // Term for given variable already exists
-                // updating its coefficient if changed
-                let difference = newCoefficient - term.coefficient;
-                if (this.isUpperBound === true) {
-                    difference = -difference;
-                }
-                term.coefficient = newCoefficient;
-                this.model.updateConstraintCoefficient(this, variable, difference);
-            }
-            return this;
-        }
-        relax(weight, priority) {
-            this.relaxation = createRelaxationVariable(this.model, weight, priority);
-            this._relax(this.relaxation);
-        }
-        _relax(relaxationVariable) {
-            if (relaxationVariable === null) {
-                // Relaxation variable not created, priority was probably "required"
-                return;
-            }
-            if (this.isUpperBound) {
-                this.setVariableCoefficient(-1, relaxationVariable);
-            }
-            else {
-                this.setVariableCoefficient(1, relaxationVariable);
-            }
-        }
-    }
-    class Equality {
-        constructor(constraintUpper, constraintLower) {
-            this.isEquality = true;
-            this.upperBound = constraintUpper;
-            this.lowerBound = constraintLower;
-            this.model = constraintUpper.model;
-            this.rhs = constraintUpper.rhs;
-            this.relaxation = null;
-        }
-        addTerm(coefficient, variable) {
-            this.upperBound.addTerm(coefficient, variable);
-            this.lowerBound.addTerm(coefficient, variable);
-            return this;
-        }
-        // TODO: Implement term removal if required by consumers.
-        removeTerm(_term) {
-            this.upperBound.removeTerm(_term);
-            this.lowerBound.removeTerm(_term);
-            return this;
-        }
-        setRightHandSide(rhs) {
-            this.upperBound.setRightHandSide(rhs);
-            this.lowerBound.setRightHandSide(rhs);
-            this.rhs = rhs;
-        }
-        relax(weight, priority) {
-            this.relaxation = createRelaxationVariable(this.model, weight, priority);
-            this.upperBound.relaxation = this.relaxation;
-            this.upperBound._relax(this.relaxation);
-            this.lowerBound.relaxation = this.relaxation;
-            this.lowerBound._relax(this.relaxation);
-        }
-    }
-    class Numeral {
-        constructor(value) {
-            this.value = value;
-        }
-    }
-
-    function addCutConstraints(cutConstraints) {
-        const nCutConstraints = cutConstraints.length;
-        const height = this.height;
-        const heightWithCuts = height + nCutConstraints;
-        const width = this.width;
-        const lastColumn = width - 1;
-        // Grow the matrix to accommodate new rows (with over-allocation to reduce reallocation frequency)
-        const oldMatrix = this.matrix;
-        const newSize = heightWithCuts * width;
-        if (oldMatrix.length < newSize) {
-            // Over-allocate by 50% to reduce future reallocations
-            const allocSize = Math.ceil(newSize * 1.5);
-            const newMatrix = new Float64Array(allocSize);
-            newMatrix.set(oldMatrix);
-            this.matrix = newMatrix;
-        }
-        const matrix = this.matrix;
-        this.height = heightWithCuts;
-        this.nVars = this.width + this.height - 2;
-        // Cache array references for faster access in loop
-        const rhsColumn = this.rhsColumn;
-        const rowByVarIndex = this.rowByVarIndex;
-        const colByVarIndex = this.colByVarIndex;
-        const varIndexByRow = this.varIndexByRow;
-        const variablesPerIndex = this.variablesPerIndex;
-        for (let h = 0; h < nCutConstraints; h += 1) {
-            const cut = cutConstraints[h];
-            const cutRow = height + h;
-            const cutRowOffset = cutRow * width;
-            const sign = cut.type === "min" ? -1 : 1;
-            const varIndex = cut.varIndex;
-            let varRowIndex = rowByVarIndex[varIndex];
-            if (varRowIndex === -1) {
-                matrix[cutRowOffset + rhsColumn] = sign * cut.value;
-                for (let c = 1; c <= lastColumn; c += 1) {
-                    matrix[cutRowOffset + c] = 0;
-                }
-                matrix[cutRowOffset + colByVarIndex[varIndex]] = sign;
-            }
-            else {
-                const varRowOffset = varRowIndex * width;
-                const varValue = matrix[varRowOffset + rhsColumn];
-                matrix[cutRowOffset + rhsColumn] = sign * (cut.value - varValue);
-                for (let c = 1; c <= lastColumn; c += 1) {
-                    matrix[cutRowOffset + c] = -sign * matrix[varRowOffset + c];
-                }
-            }
-            varRowIndex = this.getNewElementIndex();
-            varIndexByRow[cutRow] = varRowIndex;
-            rowByVarIndex[varRowIndex] = cutRow;
-            colByVarIndex[varRowIndex] = -1;
-            variablesPerIndex[varRowIndex] = new SlackVariable("s" + varRowIndex, varRowIndex);
-            this.nVars += 1;
-        }
-    }
-    function addLowerBoundMIRCut(rowIndex) {
-        if (rowIndex === this.costRowIndex) {
-            return false;
-        }
-        const width = this.width;
-        const matrix = this.matrix;
-        const cutRowOffset = rowIndex * width;
-        const integerVar = this.variablesPerIndex[this.varIndexByRow[rowIndex]];
-        if (integerVar === undefined || !integerVar.isInteger) {
-            return false;
-        }
-        const rhsValue = matrix[cutRowOffset + this.rhsColumn];
-        const fractionalPart = rhsValue - Math.floor(rhsValue);
-        if (fractionalPart < this.precision || fractionalPart > 1 - this.precision) {
-            return false;
-        }
-        const height = this.height;
-        const newRowOffset = height * width;
-        // Grow matrix to add new row (with over-allocation to reduce reallocation frequency)
-        const newSize = (height + 1) * width;
-        if (matrix.length < newSize) {
-            // Over-allocate by 50% to reduce future reallocations
-            const allocSize = Math.ceil(newSize * 1.5);
-            const newMatrix = new Float64Array(allocSize);
-            newMatrix.set(matrix);
-            this.matrix = newMatrix;
-        }
-        const mat = this.matrix;
-        this.height += 1;
-        this.nVars += 1;
-        const slackVarIndex = this.getNewElementIndex();
-        this.varIndexByRow[height] = slackVarIndex;
-        this.rowByVarIndex[slackVarIndex] = height;
-        this.colByVarIndex[slackVarIndex] = -1;
-        this.variablesPerIndex[slackVarIndex] = new SlackVariable("s" + slackVarIndex, slackVarIndex);
-        const rhsColumn = this.rhsColumn;
-        mat[newRowOffset + rhsColumn] = Math.floor(rhsValue);
-        // Cache array references for faster access in hot loop
-        const variablesPerIndex = this.variablesPerIndex;
-        const varIndexByCol = this.varIndexByCol;
-        const varIndexByColLen = varIndexByCol.length;
-        const oneMinusFrac = 1 - fractionalPart;
-        for (let colIndex = 1; colIndex < varIndexByColLen; colIndex += 1) {
-            const variable = variablesPerIndex[varIndexByCol[colIndex]];
-            const coefficient = mat[cutRowOffset + colIndex];
-            if (variable !== undefined && variable.isInteger) {
-                const floorCoeff = Math.floor(coefficient);
-                const termCoeff = floorCoeff + Math.max(0, coefficient - floorCoeff - fractionalPart) / oneMinusFrac;
-                mat[newRowOffset + colIndex] = termCoeff;
-            }
-            else {
-                mat[newRowOffset + colIndex] = Math.min(0, coefficient / oneMinusFrac);
-            }
-        }
-        for (let c = 0; c < width; c += 1) {
-            mat[newRowOffset + c] -= mat[cutRowOffset + c];
-        }
-        return true;
-    }
-    function addUpperBoundMIRCut(rowIndex) {
-        if (rowIndex === this.costRowIndex) {
-            return false;
-        }
-        const width = this.width;
-        const matrix = this.matrix;
-        const cutRowOffset = rowIndex * width;
-        const integerVar = this.variablesPerIndex[this.varIndexByRow[rowIndex]];
-        if (integerVar === undefined || !integerVar.isInteger) {
-            return false;
-        }
-        const rhsValue = matrix[cutRowOffset + this.rhsColumn];
-        const fractionalPart = rhsValue - Math.floor(rhsValue);
-        if (fractionalPart < this.precision || fractionalPart > 1 - this.precision) {
-            return false;
-        }
-        const height = this.height;
-        const newRowOffset = height * width;
-        // Grow matrix to add new row (with over-allocation to reduce reallocation frequency)
-        const newSize = (height + 1) * width;
-        if (matrix.length < newSize) {
-            // Over-allocate by 50% to reduce future reallocations
-            const allocSize = Math.ceil(newSize * 1.5);
-            const newMatrix = new Float64Array(allocSize);
-            newMatrix.set(matrix);
-            this.matrix = newMatrix;
-        }
-        const mat = this.matrix;
-        this.height += 1;
-        this.nVars += 1;
-        const slackVarIndex = this.getNewElementIndex();
-        this.varIndexByRow[height] = slackVarIndex;
-        this.rowByVarIndex[slackVarIndex] = height;
-        this.colByVarIndex[slackVarIndex] = -1;
-        this.variablesPerIndex[slackVarIndex] = new SlackVariable("s" + slackVarIndex, slackVarIndex);
-        const rhsColumn = this.rhsColumn;
-        mat[newRowOffset + rhsColumn] = -fractionalPart;
-        // Cache array references for faster access in hot loop
-        const variablesPerIndex = this.variablesPerIndex;
-        const varIndexByCol = this.varIndexByCol;
-        const varIndexByColLen = varIndexByCol.length;
-        const oneMinusFrac = 1 - fractionalPart;
-        for (let colIndex = 1; colIndex < varIndexByColLen; colIndex += 1) {
-            const variable = variablesPerIndex[varIndexByCol[colIndex]];
-            const coefficient = mat[cutRowOffset + colIndex];
-            const termCoeff = coefficient - Math.floor(coefficient);
-            if (variable !== undefined && variable.isInteger) {
-                mat[newRowOffset + colIndex] =
-                    termCoeff <= fractionalPart
-                        ? -termCoeff
-                        : (-(1 - termCoeff) * fractionalPart) / termCoeff;
-            }
-            else {
-                mat[newRowOffset + colIndex] =
-                    coefficient >= 0 ? -coefficient : (coefficient * fractionalPart) / oneMinusFrac;
-            }
-        }
-        return true;
-    }
-    function applyMIRCuts() {
-        // Apply MIR (Mixed Integer Rounding) cuts to all rows with fractional integer variables
-        // This tightens the LP relaxation and can help prune the branch-and-bound tree
-        const height = this.height;
-        let cutsAdded = 0;
-        const maxCuts = 10; // Limit cuts per iteration to avoid excessive growth
-        for (let r = 1; r < height && cutsAdded < maxCuts; r++) {
-            // Try lower bound MIR cut first (typically more effective)
-            if (this.addLowerBoundMIRCut(r)) {
-                cutsAdded++;
-            }
-        }
-    }
-
-    function putInBase(varIndex) {
-        const width = this.width;
-        let r = this.rowByVarIndex[varIndex];
-        if (r === -1) {
-            const c = this.colByVarIndex[varIndex];
-            for (let r1 = 1; r1 < this.height; r1 += 1) {
-                const coefficient = this.matrix[r1 * width + c];
-                if (coefficient < -this.precision || this.precision < coefficient) {
-                    r = r1;
-                    break;
-                }
-            }
-            this.pivot(r, c);
-        }
-        return r;
-    }
-    function takeOutOfBase(varIndex) {
-        const width = this.width;
-        let c = this.colByVarIndex[varIndex];
-        if (c === -1) {
-            const r = this.rowByVarIndex[varIndex];
-            const pivotRowOffset = r * width;
-            for (let c1 = 1; c1 < this.height; c1 += 1) {
-                const coefficient = this.matrix[pivotRowOffset + c1];
-                if (coefficient < -this.precision || this.precision < coefficient) {
-                    c = c1;
-                    break;
-                }
-            }
-            this.pivot(r, c);
-        }
-        return c;
-    }
-    function updateVariableValues() {
-        const width = this.width;
-        const matrix = this.matrix;
-        const rhsColumn = this.rhsColumn;
-        const nVars = this.variables.length;
-        const roundingCoeff = Math.round(1 / this.precision);
-        for (let v = 0; v < nVars; v += 1) {
-            const variable = this.variables[v];
-            const varIndex = variable.index;
-            const r = this.rowByVarIndex[varIndex];
-            if (r === -1) {
-                variable.value = 0;
-            }
-            else {
-                const varValue = matrix[r * width + rhsColumn];
-                variable.value =
-                    Math.round((varValue + Number.EPSILON) * roundingCoeff) / roundingCoeff;
-            }
-        }
-    }
-    function updateRightHandSide(constraint, difference) {
-        const width = this.width;
-        const matrix = this.matrix;
-        const rhsColumn = this.rhsColumn;
-        const lastRow = this.height - 1;
-        const constraintRow = this.rowByVarIndex[constraint.index];
-        if (constraintRow === -1) {
-            const slackColumn = this.colByVarIndex[constraint.index];
-            for (let r = 0; r <= lastRow; r += 1) {
-                const rowOffset = r * width;
-                matrix[rowOffset + rhsColumn] -= difference * matrix[rowOffset + slackColumn];
-            }
-            const nOptionalObjectives = this.optionalObjectives.length;
-            if (nOptionalObjectives > 0) {
-                for (let o = 0; o < nOptionalObjectives; o += 1) {
-                    const reducedCosts = this.optionalObjectives[o].reducedCosts;
-                    reducedCosts[rhsColumn] -= difference * reducedCosts[slackColumn];
-                }
-            }
-        }
-        else {
-            matrix[constraintRow * width + rhsColumn] -= difference;
-        }
-    }
-    function updateConstraintCoefficient(constraint, variable, difference) {
-        if (constraint.index === variable.index) {
-            throw new Error("[Tableau.updateConstraintCoefficient] constraint index should not be equal to variable index !");
-        }
-        const width = this.width;
-        const matrix = this.matrix;
-        const r = this.putInBase(constraint.index);
-        const rowOffset = r * width;
-        const colVar = this.colByVarIndex[variable.index];
-        if (colVar === -1) {
-            const rowVar = this.rowByVarIndex[variable.index];
-            const rowVarOffset = rowVar * width;
-            for (let c = 0; c < width; c += 1) {
-                matrix[rowOffset + c] += difference * matrix[rowVarOffset + c];
-            }
-        }
-        else {
-            matrix[rowOffset + colVar] -= difference;
-        }
-    }
-    function updateCost(variable, difference) {
-        const width = this.width;
-        const matrix = this.matrix;
-        const varIndex = variable.index;
-        const lastColumn = width - 1;
-        const varColumn = this.colByVarIndex[varIndex];
-        if (varColumn === -1) {
-            const variableRowOffset = this.rowByVarIndex[varIndex] * width;
-            if (variable.priority === 0) {
-                // Cost row is row 0
-                for (let c = 0; c <= lastColumn; c += 1) {
-                    matrix[c] += difference * matrix[variableRowOffset + c];
-                }
-            }
-            else {
-                const reducedCosts = this.objectivesByPriority[variable.priority].reducedCosts;
-                for (let c = 0; c <= lastColumn; c += 1) {
-                    reducedCosts[c] += difference * matrix[variableRowOffset + c];
-                }
-            }
-        }
-        else {
-            matrix[varColumn] -= difference; // row 0, col varColumn
-        }
-    }
-    function addConstraint(constraint) {
-        const sign = constraint.isUpperBound ? 1 : -1;
-        const lastRow = this.height;
-        const width = this.width;
-        const lastColumn = width - 1;
-        // Check if we need to grow the matrix capacity (using exponential growth)
-        const newRowCount = lastRow + 1;
-        const requiredSize = newRowCount * width;
-        if (this.matrix.length < requiredSize) {
-            // Use exponential growth strategy (1.5x) with minimum increment
-            const currentCapacity = this.matrix.length;
-            const minGrowth = Math.max(width * 16, Math.floor(currentCapacity * 0.5));
-            const newCapacity = currentCapacity + minGrowth;
-            const oldMatrix = this.matrix;
-            const newMatrix = new Float64Array(newCapacity);
-            newMatrix.set(oldMatrix);
-            this.matrix = newMatrix;
-        }
-        const matrix = this.matrix;
-        const constraintRowOffset = lastRow * width;
-        // Zero out the new row
-        for (let c = 0; c <= lastColumn; c += 1) {
-            matrix[constraintRowOffset + c] = 0;
-        }
-        matrix[constraintRowOffset + this.rhsColumn] = sign * constraint.rhs;
-        const terms = constraint.terms;
-        const nTerms = terms.length;
-        for (let t = 0; t < nTerms; t += 1) {
-            const term = terms[t];
-            const coefficient = term.coefficient;
-            const varIndex = term.variable.index;
-            const varRowIndex = this.rowByVarIndex[varIndex];
-            if (varRowIndex === -1) {
-                matrix[constraintRowOffset + this.colByVarIndex[varIndex]] += sign * coefficient;
-            }
-            else {
-                const varRowOffset = varRowIndex * width;
-                for (let c = 0; c <= lastColumn; c += 1) {
-                    matrix[constraintRowOffset + c] -= sign * coefficient * matrix[varRowOffset + c];
-                }
-            }
-        }
-        const slackIndex = constraint.index;
-        this.varIndexByRow[lastRow] = slackIndex;
-        this.rowByVarIndex[slackIndex] = lastRow;
-        this.colByVarIndex[slackIndex] = -1;
-        this.height += 1;
-    }
-    function removeConstraint(constraint) {
-        const slackIndex = constraint.index;
-        const lastRow = this.height - 1;
-        const width = this.width;
-        const matrix = this.matrix;
-        const r = this.putInBase(slackIndex);
-        // Swap row r with lastRow
-        const rowOffset = r * width;
-        const lastRowOffset = lastRow * width;
-        for (let c = 0; c < width; c++) {
-            const tmp = matrix[lastRowOffset + c];
-            matrix[lastRowOffset + c] = matrix[rowOffset + c];
-            matrix[rowOffset + c] = tmp;
-        }
-        this.varIndexByRow[r] = this.varIndexByRow[lastRow];
-        this.varIndexByRow[lastRow] = -1;
-        this.rowByVarIndex[slackIndex] = -1;
-        this.availableIndexes[this.availableIndexes.length] = slackIndex;
-        constraint.slack.index = -1;
-        this.height -= 1;
-    }
-    function addVariable(variable) {
-        this.height - 1;
-        const oldWidth = this.width;
-        const newWidth = oldWidth + 1;
-        const height = this.height;
-        const cost = this.model.isMinimization === true ? -variable.cost : variable.cost;
-        const priority = variable.priority;
-        // Need to expand the matrix to add a new column
-        // This requires reallocating and copying with new layout
-        // Note: Column capacity optimization would require changing all matrix access
-        // to use capacity as stride, which is too invasive. Keep simple reallocation.
-        const oldMatrix = this.matrix;
-        const newMatrix = new Float64Array(height * newWidth);
-        // Copy old data with new width
-        for (let r = 0; r < height; r++) {
-            const oldOffset = r * oldWidth;
-            const newOffset = r * newWidth;
-            for (let c = 0; c < oldWidth; c++) {
-                newMatrix[newOffset + c] = oldMatrix[oldOffset + c];
-            }
-            // New column is 0 by default
-        }
-        this.matrix = newMatrix;
-        this.width = newWidth;
-        const lastColumn = newWidth - 1;
-        const nOptionalObjectives = this.optionalObjectives.length;
-        if (nOptionalObjectives > 0) {
-            for (let o = 0; o < nOptionalObjectives; o += 1) {
-                this.optionalObjectives[o].reducedCosts[lastColumn] = 0;
-            }
-        }
-        if (priority === 0) {
-            newMatrix[lastColumn] = cost; // row 0, col lastColumn
-        }
-        else {
-            this.setOptionalObjective(priority, lastColumn, cost);
-            newMatrix[lastColumn] = 0;
-        }
-        this.colByVarIndex[variable.index] = lastColumn;
-        this.varIndexByCol[lastColumn] = variable.index;
-    }
-    function removeVariable(variable) {
-        const varIndex = variable.index;
-        const width = this.width;
-        const matrix = this.matrix;
-        const lastColumn = width - 1;
-        const c = this.takeOutOfBase(varIndex);
-        const lastRow = this.height - 1;
-        for (let r = 0; r <= lastRow; r += 1) {
-            const rowOffset = r * width;
-            matrix[rowOffset + c] = matrix[rowOffset + lastColumn];
-        }
-        this.varIndexByCol[c] = this.varIndexByCol[lastColumn];
-        this.rowByVarIndex[varIndex] = -1;
-        this.colByVarIndex[varIndex] = -1;
-        this.availableIndexes[this.availableIndexes.length] = varIndex;
-        this.width -= 1;
-    }
-
-    function copy() {
-        const copy = new this.constructor(this.precision, this.branchAndCutService);
-        copy.width = this.width;
-        copy.height = this.height;
-        copy.nVars = this.nVars;
-        copy.model = this.model;
-        copy.variables = this.variables;
-        copy.variablesPerIndex = this.variablesPerIndex;
-        copy.unrestrictedVars = this.unrestrictedVars;
-        copy.lastElementIndex = this.lastElementIndex;
-        copy.varIndexByRow = this.varIndexByRow.slice();
-        copy.varIndexByCol = this.varIndexByCol.slice();
-        copy.rowByVarIndex = this.rowByVarIndex.slice();
-        copy.colByVarIndex = this.colByVarIndex.slice();
-        copy.availableIndexes = this.availableIndexes.slice();
-        const optionalObjectivesCopy = [];
-        for (let o = 0; o < this.optionalObjectives.length; o++) {
-            optionalObjectivesCopy[o] = this.optionalObjectives[o].copy();
-        }
-        copy.optionalObjectives = optionalObjectivesCopy;
-        copy.objectivesByPriority = { ...this.objectivesByPriority };
-        copy.optionalObjectivePerPriority = { ...this.optionalObjectivePerPriority };
-        // Fast Float64Array copy using constructor
-        copy.matrix = new Float64Array(this.matrix);
-        return copy;
-    }
-    function save() {
-        this.savedState = this.copy();
-    }
-    function restore() {
-        if (this.savedState === null) {
-            return;
-        }
-        const save = this.savedState;
-        this.nVars = save.nVars;
-        this.model = save.model;
-        this.variables = save.variables;
-        this.variablesPerIndex = save.variablesPerIndex;
-        this.unrestrictedVars = save.unrestrictedVars;
-        this.lastElementIndex = save.lastElementIndex;
-        this.width = save.width;
-        this.height = save.height;
-        // Fast Float64Array restore using set()
-        this.matrix.set(save.matrix);
-        const savedBasicIndexes = save.varIndexByRow;
-        const height = this.height;
-        for (let c = 0; c < height; c += 1) {
-            this.varIndexByRow[c] = savedBasicIndexes[c];
-        }
-        this.varIndexByRow.length = height;
-        const savedNonBasicIndexes = save.varIndexByCol;
-        const width = this.width;
-        for (let r = 0; r < width; r += 1) {
-            this.varIndexByCol[r] = savedNonBasicIndexes[r];
-        }
-        this.varIndexByCol.length = width;
-        const savedRows = save.rowByVarIndex;
-        const savedCols = save.colByVarIndex;
-        for (let v = 0; v < this.nVars; v += 1) {
-            this.rowByVarIndex[v] = savedRows[v];
-            this.colByVarIndex[v] = savedCols[v];
-        }
-        if (save.optionalObjectives.length > 0 && this.optionalObjectives.length > 0) {
-            this.optionalObjectives = [];
-            this.optionalObjectivePerPriority = {};
-            for (let o = 0; o < save.optionalObjectives.length; o++) {
-                const optionalObjectiveCopy = save.optionalObjectives[o].copy();
-                this.optionalObjectives[o] = optionalObjectiveCopy;
-                this.optionalObjectivePerPriority[optionalObjectiveCopy.priority] =
-                    optionalObjectiveCopy;
-                this.objectivesByPriority[optionalObjectiveCopy.priority] = optionalObjectiveCopy;
-            }
-        }
-    }
-
-    // ========== Integer Property Functions ==========
-    /**
-     * Count how many integer variables currently have integral values.
-     */
-    function countIntegerValues() {
-        let count = 0;
-        const width = this.width;
-        const matrix = this.matrix;
-        const rhsColumn = this.rhsColumn;
-        for (let r = 1; r < this.height; r += 1) {
-            const variable = this.variablesPerIndex[this.varIndexByRow[r]];
-            if (variable !== undefined && variable.isInteger) {
-                const value = matrix[r * width + rhsColumn];
-                const decimalPart = value - Math.floor(value);
-                if (decimalPart < this.precision && -decimalPart < this.precision) {
-                    count += 1;
-                }
-            }
-        }
-        return count;
-    }
-    /**
-     * Check if all integer variables have integral values.
-     * Returns true if the current solution is integral.
-     */
-    function isIntegral() {
-        const width = this.width;
-        const matrix = this.matrix;
-        const rhsColumn = this.rhsColumn;
-        const integerVariables = this.model.integerVariables;
-        const nIntegerVars = integerVariables.length;
-        // Cache array reference for faster access in hot loop
-        const rowByVarIndex = this.rowByVarIndex;
-        const precision = this.precision;
-        for (let v = 0; v < nIntegerVars; v++) {
-            const varIndex = integerVariables[v].index;
-            const row = rowByVarIndex[varIndex];
-            if (row !== -1) {
-                const value = matrix[row * width + rhsColumn];
-                if (Math.abs(value - Math.round(value)) > precision) {
-                    return false;
-                }
-            }
-        }
-        return true;
-    }
-    /**
-     * Compute a measure of how fractional the current solution is.
-     * Used for evaluating the quality of cutting planes.
-     */
-    function computeFractionalVolume(ignoreIntegerValues) {
-        let volume = -1;
-        const width = this.width;
-        const matrix = this.matrix;
-        const rhsColumn = this.rhsColumn;
-        const height = this.height;
-        // Cache array references for faster access in hot loop
-        const variablesPerIndex = this.variablesPerIndex;
-        const varIndexByRow = this.varIndexByRow;
-        const precision = this.precision;
-        for (let r = 1; r < height; r += 1) {
-            const variable = variablesPerIndex[varIndexByRow[r]];
-            if (variable !== undefined && variable.isInteger) {
-                const value = matrix[r * width + rhsColumn];
-                const distance = Math.abs(value);
-                if (Math.min(distance - Math.floor(distance), Math.floor(distance + 1)) < precision) {
-                    if (ignoreIntegerValues !== true) {
-                        return 0;
-                    }
-                }
-                else if (volume === -1) {
-                    volume = distance;
-                }
-                else {
-                    volume *= distance;
-                }
-            }
-        }
-        return volume === -1 ? 0 : volume;
-    }
-    // ========== Branching Variable Selection ==========
-    /**
-     * Select the integer variable with the most fractional value.
-     * Standard branching strategy - picks the variable closest to 0.5 fractionality.
-     */
-    function getMostFractionalVar() {
-        let biggestFraction = 0;
-        let selectedVarIndex = null;
-        let selectedVarValue = 0;
-        const width = this.width;
-        const matrix = this.matrix;
-        const rhsColumn = this.rhsColumn;
-        const integerVars = this.model.integerVariables;
-        const nIntegerVars = integerVars.length;
-        // Cache array reference for faster access in hot loop
-        const rowByVarIndex = this.rowByVarIndex;
-        for (let v = 0; v < nIntegerVars; v += 1) {
-            const varIndex = integerVars[v].index;
-            const row = rowByVarIndex[varIndex];
-            if (row !== -1) {
-                const varValue = matrix[row * width + rhsColumn];
-                const fraction = Math.abs(varValue - Math.round(varValue));
-                if (fraction > biggestFraction) {
-                    biggestFraction = fraction;
-                    selectedVarIndex = varIndex;
-                    selectedVarValue = varValue;
-                }
-            }
-        }
-        return { index: selectedVarIndex, value: selectedVarValue };
-    }
-    /**
-     * Select the fractional integer variable with the lowest cost coefficient.
-     * Alternative branching strategy that considers objective function impact.
-     */
-    function getFractionalVarWithLowestCost() {
-        let highestCost = Infinity;
-        let selectedVarIndex = null;
-        let selectedVarValue = null;
-        const width = this.width;
-        const matrix = this.matrix;
-        const rhsColumn = this.rhsColumn;
-        const integerVars = this.model.integerVariables;
-        const nIntegerVars = integerVars.length;
-        for (let v = 0; v < nIntegerVars; v += 1) {
-            const variable = integerVars[v];
-            const varIndex = variable.index;
-            const varRow = this.rowByVarIndex[varIndex];
-            if (varRow !== -1) {
-                const varValue = matrix[varRow * width + rhsColumn];
-                if (Math.abs(varValue - Math.round(varValue)) > this.precision &&
-                    variable.cost < highestCost) {
-                    highestCost = variable.cost;
-                    selectedVarIndex = varIndex;
-                    selectedVarValue = varValue;
-                }
-            }
-        }
-        return { index: selectedVarIndex, value: selectedVarValue };
-    }
-
-    function log(message, force) {
-        if (!force) {
-            return this;
-        }
-        // eslint-disable-next-line no-console
-        console.log("****", message, "****");
-        // eslint-disable-next-line no-console
-        console.log("Nb Variables", this.width - 1);
-        // eslint-disable-next-line no-console
-        console.log("Nb Constraints", this.height - 1);
-        // console.log("Variable Ids", this.variablesPerIndex);
-        // eslint-disable-next-line no-console
-        console.log("Basic Indexes", this.varIndexByRow);
-        // eslint-disable-next-line no-console
-        console.log("Non Basic Indexes", this.varIndexByCol);
-        // eslint-disable-next-line no-console
-        console.log("Rows", this.rowByVarIndex);
-        // eslint-disable-next-line no-console
-        console.log("Cols", this.colByVarIndex);
-        const digitPrecision = 5;
-        const matrix = this.matrix;
-        const width = this.width;
-        let varNameRowString = "";
-        const spacePerColumn = [" "];
-        let j;
-        let c;
-        let varIndex;
-        let varName;
-        let varNameLength;
-        let valueSpace;
-        let nameSpace;
-        for (c = 1; c < this.width; c += 1) {
-            varIndex = this.varIndexByCol[c];
-            const variable = this.variablesPerIndex[varIndex];
-            if (variable === undefined) {
-                varName = "c" + varIndex;
-            }
-            else {
-                varName = variable.id;
-            }
-            varNameLength = varName.length;
-            valueSpace = " ";
-            nameSpace = "\t";
-            if (varNameLength > 5) {
-                valueSpace += " ";
-            }
-            else {
-                nameSpace += "\t";
-            }
-            spacePerColumn[c] = valueSpace;
-            varNameRowString += nameSpace + varName;
-        }
-        // eslint-disable-next-line no-console
-        console.log(varNameRowString);
-        let signSpace;
-        const costRowOffset = this.costRowIndex * width;
-        let firstRowString = "\t";
-        for (j = 1; j < this.width; j += 1) {
-            signSpace = "\t";
-            firstRowString += signSpace;
-            firstRowString += spacePerColumn[j];
-            firstRowString += matrix[costRowOffset + j].toFixed(digitPrecision);
-        }
-        signSpace = "\t";
-        firstRowString += signSpace + spacePerColumn[0] + matrix[costRowOffset].toFixed(digitPrecision);
-        // eslint-disable-next-line no-console
-        console.log(firstRowString + "\tZ");
-        for (let r = 1; r < this.height; r += 1) {
-            const rowOffset = r * width;
-            let rowString = "\t";
-            for (c = 1; c < this.width; c += 1) {
-                signSpace = "\t";
-                rowString +=
-                    signSpace + spacePerColumn[c] + matrix[rowOffset + c].toFixed(digitPrecision);
-            }
-            signSpace = "\t";
-            rowString += signSpace + spacePerColumn[0] + matrix[rowOffset].toFixed(digitPrecision);
-            varIndex = this.varIndexByRow[r];
-            const variable = this.variablesPerIndex[varIndex];
-            if (variable === undefined) {
-                varName = "c" + varIndex;
-            }
-            else {
-                varName = variable.id;
-            }
-            // eslint-disable-next-line no-console
-            console.log(rowString + "\t" + varName);
-        }
-        // eslint-disable-next-line no-console
-        console.log("");
-        const nOptionalObjectives = this.optionalObjectives.length;
-        if (nOptionalObjectives > 0) {
-            // eslint-disable-next-line no-console
-            console.log("    Optional objectives:");
-            for (let o = 0; o < nOptionalObjectives; o += 1) {
-                const reducedCosts = this.optionalObjectives[o].reducedCosts;
-                let reducedCostsString = "";
-                for (j = 1; j < this.width; j += 1) {
-                    signSpace = reducedCosts[j] < 0 ? "" : " ";
-                    reducedCostsString += signSpace;
-                    reducedCostsString += spacePerColumn[j];
-                    reducedCostsString += reducedCosts[j].toFixed(digitPrecision);
-                }
-                signSpace = reducedCosts[0] < 0 ? "" : " ";
-                reducedCostsString +=
-                    signSpace + spacePerColumn[0] + reducedCosts[0].toFixed(digitPrecision);
-                // eslint-disable-next-line no-console
-                console.log(reducedCostsString + " z" + o);
-            }
-        }
-        // eslint-disable-next-line no-console
-        console.log("Feasible?", this.feasible);
-        // eslint-disable-next-line no-console
-        console.log("evaluation", this.evaluation);
-        return this;
-    }
-
-    /**
-     * @file src/tableau/tableau.ts
-     * @description Core Tableau class for the simplex algorithm
-     *
-     * The Tableau represents the LP problem in matrix form and provides:
-     * - Matrix storage using Float64Array for numerical precision
-     * - Variable and constraint index management
-     * - Simplex operations (via bound function imports)
-     * - Branch-and-cut integration for MIP solving
-     * - Save/restore for backtracking during B&B
-     */
-    function createOptionalObjective(priority, nColumns, reducedCosts) {
-        return {
-            priority,
-            reducedCosts: reducedCosts ? reducedCosts.slice() : new Array(nColumns).fill(0),
-            copy() {
-                return createOptionalObjective(this.priority, this.reducedCosts.length, this.reducedCosts);
-            },
-        };
-    }
-    class Tableau {
-        constructor(precision = 1e-8, branchAndCutService) {
-            this.model = null;
-            this.matrix = new Float64Array(0);
-            this.width = 0;
-            this.height = 0;
-            this.costRowIndex = 0;
-            this.rhsColumn = 0;
-            this.variablesPerIndex = [];
-            this.unrestrictedVars = {};
-            this.feasible = true;
-            this.evaluation = 0;
-            this.simplexIters = 0;
-            this.varIndexByRow = [];
-            this.varIndexByCol = [];
-            this.rowByVarIndex = [];
-            this.colByVarIndex = [];
-            this.optionalObjectives = [];
-            this.objectivesByPriority = {};
-            this.optionalObjectivePerPriority = {};
-            this.savedState = null;
-            this.availableIndexes = [];
-            this.lastElementIndex = 0;
-            this.variables = [];
-            this.nVars = 0;
-            this.bounded = true;
-            this.unboundedVarIndex = null;
-            this.branchAndCutIterations = 0;
-            this.bestPossibleEval = 0;
-            // Partial pricing state for phase2 optimization
-            this.pricingBatchStart = 1;
-            this.pricingBatchSize = 0; // 0 means auto-compute based on problem size
-            this.precision = precision;
-            this.branchAndCutService = branchAndCutService !== null && branchAndCutService !== void 0 ? branchAndCutService : createBranchAndCutService();
-        }
-        // ========== Core Simplex Operations ==========
-        simplex() {
-            simplex.call(this);
-            return this;
-        }
-        phase1() {
-            return phase1.call(this);
-        }
-        phase2() {
-            return phase2.call(this);
-        }
-        /**
-         * Dual simplex for warm-starting after adding bound constraints.
-         * Use when solution is dual feasible but may be primal infeasible.
-         * @returns Number of iterations, or -1 if dual infeasible
-         */
-        dualSimplex() {
-            return dualSimplex.call(this);
-        }
-        pivot(pivotRowIndex, pivotColumnIndex) {
-            pivot.call(this, pivotRowIndex, pivotColumnIndex);
-        }
-        checkForCycles(varIndexes) {
-            return checkForCycles.call(this, varIndexes);
-        }
-        // ========== Integer/MIP Properties ==========
-        countIntegerValues() {
-            return countIntegerValues.call(this);
-        }
-        isIntegral() {
-            return isIntegral.call(this);
-        }
-        computeFractionalVolume(ignoreIntegerValues) {
-            return computeFractionalVolume.call(this, ignoreIntegerValues);
-        }
-        // ========== Cutting Strategies ==========
-        addCutConstraints(branchingCuts) {
-            addCutConstraints.call(this, branchingCuts);
-        }
-        applyMIRCuts() {
-            applyMIRCuts.call(this);
-        }
-        addLowerBoundMIRCut(rowIndex) {
-            return addLowerBoundMIRCut.call(this, rowIndex);
-        }
-        addUpperBoundMIRCut(rowIndex) {
-            return addUpperBoundMIRCut.call(this, rowIndex);
-        }
-        // ========== Branching Strategies ==========
-        getMostFractionalVar() {
-            return getMostFractionalVar.call(this);
-        }
-        getFractionalVarWithLowestCost() {
-            return getFractionalVarWithLowestCost.call(this);
-        }
-        // ========== Dynamic Modification ==========
-        putInBase(varIndex) {
-            return putInBase.call(this, varIndex);
-        }
-        takeOutOfBase(varIndex) {
-            return takeOutOfBase.call(this, varIndex);
-        }
-        updateVariableValues() {
-            updateVariableValues.call(this);
-        }
-        updateRightHandSide(constraint, difference) {
-            updateRightHandSide.call(this, constraint, difference);
-        }
-        updateConstraintCoefficient(constraint, variable, difference) {
-            updateConstraintCoefficient.call(this, constraint, variable, difference);
-        }
-        updateCost(variable, difference) {
-            updateCost.call(this, variable, difference);
-        }
-        addConstraint(constraint) {
-            addConstraint.call(this, constraint);
-        }
-        removeConstraint(constraint) {
-            removeConstraint.call(this, constraint);
-        }
-        addVariable(variable) {
-            addVariable.call(this, variable);
-        }
-        removeVariable(variable) {
-            removeVariable.call(this, variable);
-        }
-        // ========== Backup/Restore ==========
-        copy() {
-            return copy.call(this);
-        }
-        save() {
-            save.call(this);
-        }
-        restore() {
-            restore.call(this);
-        }
-        // ========== Debug ==========
-        log(message) {
-            log.call(this, message);
-            return this;
-        }
-        // ========== Branch and Cut ==========
-        applyCuts(branchingCuts) {
-            this.branchAndCutService.applyCuts(this, branchingCuts);
-        }
-        branchAndCut() {
-            this.branchAndCutService.branchAndCut(this);
-        }
-        // ========== Solution ==========
-        solve() {
-            var _a, _b;
-            if (((_b = (_a = this.model) === null || _a === void 0 ? void 0 : _a.getNumberOfIntegerVariables()) !== null && _b !== void 0 ? _b : 0) > 0) {
-                this.branchAndCut();
-            }
-            else {
-                this.simplex();
-            }
-            this.updateVariableValues();
-            return this.getSolution();
-        }
-        getSolution() {
-            var _a, _b, _c;
-            const evaluation = ((_a = this.model) === null || _a === void 0 ? void 0 : _a.isMinimization) === true ? this.evaluation : -this.evaluation;
-            if (((_c = (_b = this.model) === null || _b === void 0 ? void 0 : _b.getNumberOfIntegerVariables()) !== null && _c !== void 0 ? _c : 0) > 0) {
-                return new MilpSolution(this, evaluation, this.feasible, this.bounded, this.branchAndCutIterations);
-            }
-            else {
-                return new Solution(this, evaluation, this.feasible, this.bounded);
-            }
-        }
-        // ========== Initialization ==========
-        setOptionalObjective(priority, column, cost) {
-            let objectiveForPriority = this.objectivesByPriority[priority];
-            if (objectiveForPriority === undefined) {
-                const nColumns = Math.max(this.width, column + 1);
-                objectiveForPriority = createOptionalObjective(priority, nColumns);
-                this.objectivesByPriority[priority] = objectiveForPriority;
-                this.optionalObjectivePerPriority[priority] = objectiveForPriority;
-                this.optionalObjectives.push(objectiveForPriority);
-                this.optionalObjectives.sort((a, b) => a.priority - b.priority);
-            }
-            objectiveForPriority.reducedCosts[column] = cost;
-        }
-        initialize(width, height, variables, unrestrictedVars) {
-            this.variables = variables;
-            this.unrestrictedVars = unrestrictedVars;
-            this.width = width;
-            this.height = height;
-            this.matrix = new Float64Array(width * height);
-            this.varIndexByRow = new Array(this.height);
-            this.varIndexByCol = new Array(this.width);
-            this.varIndexByRow[0] = -1;
-            this.varIndexByCol[0] = -1;
-            this.nVars = width + height - 2;
-            this.rowByVarIndex = new Array(this.nVars);
-            this.colByVarIndex = new Array(this.nVars);
-            this.lastElementIndex = this.nVars;
-        }
-        _resetMatrix() {
-            if (this.model === null) {
-                throw new Error("[Tableau._resetMatrix] Model not set");
-            }
-            const matrix = this.matrix;
-            const width = this.width;
-            const variables = this.model.variables;
-            const constraints = this.model.constraints;
-            const nVars = variables.length;
-            const nConstraints = constraints.length;
-            const coeff = this.model.isMinimization === true ? -1 : 1;
-            for (let v = 0; v < nVars; v += 1) {
-                const variable = variables[v];
-                const priority = variable.priority;
-                const cost = coeff * variable.cost;
-                if (priority === 0) {
-                    matrix[v + 1] = cost;
-                }
-                else {
-                    this.setOptionalObjective(priority, v + 1, cost);
-                }
-                const varIndex = variables[v].index;
-                this.rowByVarIndex[varIndex] = -1;
-                this.colByVarIndex[varIndex] = v + 1;
-                this.varIndexByCol[v + 1] = varIndex;
-            }
-            let rowIndex = 1;
-            for (let c = 0; c < nConstraints; c += 1) {
-                const constraint = constraints[c];
-                const constraintIndex = constraint.index;
-                this.rowByVarIndex[constraintIndex] = rowIndex;
-                this.colByVarIndex[constraintIndex] = -1;
-                this.varIndexByRow[rowIndex] = constraintIndex;
-                const terms = constraint.terms;
-                const nTerms = terms.length;
-                const rowOffset = rowIndex * width;
-                rowIndex++;
-                if (constraint.isUpperBound) {
-                    for (let t = 0; t < nTerms; t += 1) {
-                        const term = terms[t];
-                        const column = this.colByVarIndex[term.variable.index];
-                        matrix[rowOffset + column] = term.coefficient;
-                    }
-                    matrix[rowOffset] = constraint.rhs;
-                }
-                else {
-                    for (let t = 0; t < nTerms; t += 1) {
-                        const term = terms[t];
-                        const column = this.colByVarIndex[term.variable.index];
-                        matrix[rowOffset + column] = -term.coefficient;
-                    }
-                    matrix[rowOffset] = -constraint.rhs;
-                }
-            }
-        }
-        setModel(model) {
-            this.model = model;
-            const width = model.nVariables + 1;
-            const height = model.nConstraints + 1;
-            this.initialize(width, height, model.variables, model.unrestrictedVariables);
-            this._resetMatrix();
-            return this;
-        }
-        getNewElementIndex() {
-            if (this.availableIndexes.length > 0) {
-                return this.availableIndexes.pop();
-            }
-            const index = this.lastElementIndex;
-            this.lastElementIndex += 1;
-            return index;
-        }
-        density() {
-            let density = 0;
-            const matrix = this.matrix;
-            const width = this.width;
-            for (let r = 0; r < this.height; r++) {
-                const rowOffset = r * width;
-                for (let c = 0; c < width; c++) {
-                    if (matrix[rowOffset + c] !== 0) {
-                        density += 1;
-                    }
-                }
-            }
-            return density / (this.height * this.width);
-        }
-        setEvaluation() {
-            const roundingCoeff = Math.round(1 / this.precision);
-            const evaluation = this.matrix[this.costRowIndex * this.width + this.rhsColumn];
-            const roundedEvaluation = Math.round((Number.EPSILON + evaluation) * roundingCoeff) / roundingCoeff;
-            this.evaluation = roundedEvaluation;
-            if (this.simplexIters === 0) {
-                this.bestPossibleEval = roundedEvaluation;
-            }
-        }
-    }
-
-    /**
-     * Probing: Temporarily fix binary variables and propagate to find implications.
-     * If fixing x=0 causes infeasibility, then x must be 1 (and vice versa).
-     * If both x=0 and x=1 imply y has same bound, that bound is valid.
-     */
-    /**
-     * Coefficient tightening for knapsack-like constraints.
-     * If a coefficient is larger than the remaining capacity, reduce it.
-     */
-    function tightenCoefficients(model, result) {
-        var _a, _b, _c, _d, _e, _f, _g;
-        let changed = false;
-        for (const constraint of model.constraints) {
-            if (result.removedConstraints.has(constraint))
-                continue;
-            if (!constraint.isUpperBound)
-                continue; // Only for <= constraints
-            // Calculate min activity (all variables at their lower bounds)
-            let minActivity = 0;
-            for (const term of constraint.terms) {
-                if (result.fixedVariables.has(term.variable)) {
-                    minActivity += term.coefficient * result.fixedVariables.get(term.variable);
-                }
-                else {
-                    const bounds = (_a = result.tightenedBounds.get(term.variable)) !== null && _a !== void 0 ? _a : {};
-                    const lower = (_b = bounds.lower) !== null && _b !== void 0 ? _b : 0;
-                    if (term.coefficient > 0) {
-                        minActivity += term.coefficient * lower;
-                    }
-                    else {
-                        const upper = (_c = bounds.upper) !== null && _c !== void 0 ? _c : Infinity;
-                        minActivity += term.coefficient * upper;
-                    }
-                }
-            }
-            // For each variable, check if coefficient can be tightened
-            const slack = constraint.rhs - minActivity;
-            if (slack < 0)
-                continue; // Constraint may be infeasible
-            for (const term of constraint.terms) {
-                if (result.fixedVariables.has(term.variable))
-                    continue;
-                if (!term.variable.isInteger)
-                    continue;
-                if (term.coefficient <= 0)
-                    continue;
-                const bounds = (_d = result.tightenedBounds.get(term.variable)) !== null && _d !== void 0 ? _d : {};
-                const lower = (_e = bounds.lower) !== null && _e !== void 0 ? _e : 0;
-                const upper = (_f = bounds.upper) !== null && _f !== void 0 ? _f : 1;
-                // For binary variables: if coeff > slack, can reduce to slack
-                if (lower >= -0.5 && upper <= 1.5) {
-                    const effectiveCoeff = term.coefficient * (upper - lower);
-                    if (effectiveCoeff > slack + 1e-6) {
-                        // Could tighten coefficient - but we don't modify the model
-                        // Instead, derive an upper bound on the variable
-                        const impliedUpper = lower + slack / term.coefficient;
-                        if (impliedUpper < upper - 1e-6) {
-                            const current = (_g = result.tightenedBounds.get(term.variable)) !== null && _g !== void 0 ? _g : {};
-                            if (!current.upper || impliedUpper < current.upper) {
-                                result.tightenedBounds.set(term.variable, {
-                                    ...current,
-                                    upper: impliedUpper,
-                                });
-                                result.stats.boundsTightened++;
-                                changed = true;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        return changed;
-    }
-    /**
-     * Detect redundant constraints using activity bounds.
-     * If max activity <= RHS for <= constraint, it's redundant.
-     */
-    function removeRedundantConstraints(model, result) {
-        var _a, _b, _c;
-        let changed = false;
-        for (const constraint of model.constraints) {
-            if (result.removedConstraints.has(constraint))
-                continue;
-            // Calculate activity bounds
-            let minActivity = 0;
-            let maxActivity = 0;
-            for (const term of constraint.terms) {
-                const fixed = result.fixedVariables.get(term.variable);
-                if (fixed !== undefined) {
-                    minActivity += term.coefficient * fixed;
-                    maxActivity += term.coefficient * fixed;
-                    continue;
-                }
-                const bounds = (_a = result.tightenedBounds.get(term.variable)) !== null && _a !== void 0 ? _a : {};
-                const lower = (_b = bounds.lower) !== null && _b !== void 0 ? _b : 0;
-                const upper = (_c = bounds.upper) !== null && _c !== void 0 ? _c : Infinity;
-                if (term.coefficient > 0) {
-                    minActivity += term.coefficient * lower;
-                    maxActivity += term.coefficient * (upper === Infinity ? 1e10 : upper);
-                }
-                else {
-                    minActivity += term.coefficient * (upper === Infinity ? 1e10 : upper);
-                    maxActivity += term.coefficient * lower;
-                }
-            }
-            // Check redundancy
-            if (constraint.isUpperBound) {
-                // <= constraint is redundant if max activity <= RHS
-                if (maxActivity <= constraint.rhs + 1e-6) {
-                    result.removedConstraints.add(constraint);
-                    result.stats.constraintsRemoved++;
-                    changed = true;
-                }
-                // Infeasible if min activity > RHS
-                if (minActivity > constraint.rhs + 1e-6) {
-                    result.isInfeasible = true;
-                    return false;
-                }
-            }
-            else {
-                // >= constraint is redundant if min activity >= RHS
-                if (minActivity >= constraint.rhs - 1e-6) {
-                    result.removedConstraints.add(constraint);
-                    result.stats.constraintsRemoved++;
-                    changed = true;
-                }
-                // Infeasible if max activity < RHS
-                if (maxActivity < constraint.rhs - 1e-6) {
-                    result.isInfeasible = true;
-                    return false;
-                }
-            }
-        }
-        return changed;
-    }
-    /**
-     * Presolve reductions for Mixed Integer Programs.
-     * Based on techniques from COIN-OR CBC, CPLEX, and Gurobi.
-     *
-     * Key techniques:
-     * 1. Fixed variable removal
-     * 2. Singleton row detection
-     * 3. Bound tightening
-     * 4. Redundant constraint removal
-     * 5. Probing (for binary variables)
-     * 6. Coefficient tightening
-     */
-    function presolve(model) {
-        var _a, _b;
-        const result = {
-            fixedVariables: new Map(),
-            removedConstraints: new Set(),
-            tightenedBounds: new Map(),
-            isInfeasible: false,
-            stats: {
-                variablesFixed: 0,
-                constraintsRemoved: 0,
-                boundsTightened: 0,
-            },
-        };
-        // Multiple passes for propagation
-        let changed = true;
-        let passes = 0;
-        const maxPasses = 5;
-        while (changed && passes < maxPasses) {
-            changed = false;
-            passes++;
-            // Pass 1: Singleton rows - constraints with single variable
-            for (const constraint of model.constraints) {
-                if (result.removedConstraints.has(constraint))
-                    continue;
-                const activeTerms = constraint.terms.filter((t) => !result.fixedVariables.has(t.variable));
-                if (activeTerms.length === 0) {
-                    // All variables fixed - check feasibility
-                    let lhs = 0;
-                    for (const term of constraint.terms) {
-                        const fixedVal = result.fixedVariables.get(term.variable);
-                        if (fixedVal !== undefined) {
-                            lhs += term.coefficient * fixedVal;
-                        }
-                    }
-                    const satisfied = constraint.isUpperBound
-                        ? lhs <= constraint.rhs + 1e-6
-                        : lhs >= constraint.rhs - 1e-6;
-                    if (!satisfied) {
-                        result.isInfeasible = true;
-                        return result;
-                    }
-                    result.removedConstraints.add(constraint);
-                    result.stats.constraintsRemoved++;
-                    changed = true;
-                }
-                else if (activeTerms.length === 1) {
-                    // Singleton row - can fix or tighten bounds
-                    const term = activeTerms[0];
-                    const variable = term.variable;
-                    const coeff = term.coefficient;
-                    // Calculate RHS adjustment for fixed variables
-                    let rhsAdj = constraint.rhs;
-                    for (const t of constraint.terms) {
-                        if (t.variable !== variable) {
-                            const fixedVal = result.fixedVariables.get(t.variable);
-                            if (fixedVal !== undefined) {
-                                rhsAdj -= t.coefficient * fixedVal;
-                            }
-                        }
-                    }
-                    const bound = rhsAdj / coeff;
-                    if (constraint.isUpperBound) {
-                        // x <= bound (if coeff > 0) or x >= bound (if coeff < 0)
-                        if (coeff > 0) {
-                            // Upper bound
-                            const current = result.tightenedBounds.get(variable);
-                            if (!(current === null || current === void 0 ? void 0 : current.upper) || bound < current.upper) {
-                                result.tightenedBounds.set(variable, {
-                                    ...current,
-                                    upper: bound,
-                                });
-                                result.stats.boundsTightened++;
-                                changed = true;
-                            }
-                        }
-                        else {
-                            // Lower bound (coefficient is negative)
-                            const current = result.tightenedBounds.get(variable);
-                            if (!(current === null || current === void 0 ? void 0 : current.lower) || bound > current.lower) {
-                                result.tightenedBounds.set(variable, {
-                                    ...current,
-                                    lower: bound,
-                                });
-                                result.stats.boundsTightened++;
-                                changed = true;
-                            }
-                        }
-                    }
-                    result.removedConstraints.add(constraint);
-                    result.stats.constraintsRemoved++;
-                }
-            }
-            // Pass 2: Check for fixed variables from bounds
-            for (const [variable, bounds] of result.tightenedBounds) {
-                if (result.fixedVariables.has(variable))
-                    continue;
-                if (bounds.lower !== undefined && bounds.upper !== undefined) {
-                    if (bounds.lower > bounds.upper + 1e-6) {
-                        result.isInfeasible = true;
-                        return result;
-                    }
-                    if (Math.abs(bounds.lower - bounds.upper) < 1e-6) {
-                        // Variable is fixed
-                        let fixedValue = bounds.lower;
-                        // If integer, round to nearest integer
-                        if (variable.isInteger) {
-                            fixedValue = Math.round(fixedValue);
-                        }
-                        result.fixedVariables.set(variable, fixedValue);
-                        result.stats.variablesFixed++;
-                        changed = true;
-                    }
-                }
-                // Binary variables with lower bound >= 0.5 are fixed to 1
-                if (variable.isInteger && bounds.lower !== undefined && bounds.lower >= 0.5) {
-                    const upperBound = (_a = bounds.upper) !== null && _a !== void 0 ? _a : Infinity;
-                    if (upperBound <= 1.5) {
-                        result.fixedVariables.set(variable, 1);
-                        result.stats.variablesFixed++;
-                        changed = true;
-                    }
-                }
-                // Binary variables with upper bound <= 0.5 are fixed to 0
-                if (variable.isInteger && bounds.upper !== undefined && bounds.upper <= 0.5) {
-                    const lowerBound = (_b = bounds.lower) !== null && _b !== void 0 ? _b : 0;
-                    if (lowerBound >= -0.5) {
-                        result.fixedVariables.set(variable, 0);
-                        result.stats.variablesFixed++;
-                        changed = true;
-                    }
-                }
-            }
-            // Pass 3: Remove redundant constraints using activity bounds
-            if (removeRedundantConstraints(model, result)) {
-                changed = true;
-            }
-            if (result.isInfeasible)
-                return result;
-            // Pass 4: Coefficient tightening for knapsack-like constraints
-            if (tightenCoefficients(model, result)) {
-                changed = true;
-            }
-            // Pass 5: Probing for binary variables (disabled - needs more work on equality constraints)
-            // TODO: Fix probing to handle equality constraints correctly
-            // if (passes <= 2 && model.integerVariables.length > 0) {
-            //     const probeLimit = Math.min(50, model.integerVariables.length);
-            //     if (probe(model, result, probeLimit)) {
-            //         changed = true;
-            //     }
-            //     if (result.isInfeasible) return result;
-            // }
-        }
-        return result;
-    }
-
-    /**
-     * @file src/model.ts
-     * @description Model class for LP/MIP problem representation
-     *
-     * Provides the programmatic API for building optimization problems:
-     * - Add variables with costs and integer constraints
-     * - Define constraints (<=, >=, =) with coefficients
-     * - Load problems from JSON model definitions
-     * - Dynamic model modification after initialization
-     *
-     * The Model converts high-level problem definitions into the internal
-     * Tableau representation used by the simplex algorithm.
-     */
-    class Model {
-        constructor(precision, name, branchAndCutService) {
-            this.tableau = new Tableau(precision, branchAndCutService);
-            this.name = name;
-            this.variables = [];
-            this.integerVariables = [];
-            this.unrestrictedVariables = {};
-            this.constraints = [];
-            this.nConstraints = 0;
-            this.nVariables = 0;
-            this.isMinimization = true;
-            this.tableauInitialized = false;
-            this.relaxationIndex = 1;
-            this.useMIRCuts = false;
-            this.checkForCycles = true;
-            // Collect diagnostic messages for debugging without console output
-            this.messages = [];
-            this.availableIndexes = [];
-            this.lastElementIndex = 0;
-            this.usePresolve = true;
-            this.presolveResult = null;
-        }
-        minimize() {
-            this.isMinimization = true;
-            return this;
-        }
-        maximize() {
-            this.isMinimization = false;
-            return this;
-        }
-        _getNewElementIndex() {
-            if (this.availableIndexes.length > 0) {
-                return this.availableIndexes.pop();
-            }
-            const index = this.lastElementIndex;
-            this.lastElementIndex += 1;
-            return index;
-        }
-        _addConstraint(constraint) {
-            const slackVariable = constraint.slack;
-            this.tableau.variablesPerIndex[slackVariable.index] = slackVariable;
-            this.constraints.push(constraint);
-            this.nConstraints += 1;
-            if (this.tableauInitialized === true) {
-                this.tableau.addConstraint(constraint);
-            }
-        }
-        smallerThan(rhs) {
-            const constraint = new Constraint(rhs, true, this.tableau.getNewElementIndex(), this);
-            this._addConstraint(constraint);
-            return constraint;
-        }
-        greaterThan(rhs) {
-            const constraint = new Constraint(rhs, false, this.tableau.getNewElementIndex(), this);
-            this._addConstraint(constraint);
-            return constraint;
-        }
-        equal(rhs) {
-            const constraintUpper = new Constraint(rhs, true, this.tableau.getNewElementIndex(), this);
-            this._addConstraint(constraintUpper);
-            const constraintLower = new Constraint(rhs, false, this.tableau.getNewElementIndex(), this);
-            this._addConstraint(constraintLower);
-            return new Equality(constraintUpper, constraintLower);
-        }
-        addVariable(cost, id, isInteger, isUnrestricted, priority) {
-            if (typeof priority === "string") {
-                switch (priority) {
-                    case "required":
-                        priority = 0;
-                        break;
-                    case "strong":
-                        priority = 1;
-                        break;
-                    case "medium":
-                        priority = 2;
-                        break;
-                    case "weak":
-                        priority = 3;
-                        break;
-                    default:
-                        priority = 0;
-                        break;
-                }
-            }
-            const varIndex = this.tableau.getNewElementIndex();
-            const identifier = id !== null && id !== void 0 ? id : "v" + varIndex;
-            const normalizedCost = cost !== null && cost !== void 0 ? cost : 0;
-            const normalizedPriority = priority !== null && priority !== void 0 ? priority : 0;
-            let variable;
-            if (isInteger) {
-                const integerVariable = new IntegerVariable(identifier, normalizedCost, varIndex, normalizedPriority);
-                this.integerVariables.push(integerVariable);
-                variable = integerVariable;
-            }
-            else {
-                variable = new Variable(identifier, normalizedCost, varIndex, normalizedPriority);
-            }
-            this.variables.push(variable);
-            this.tableau.variablesPerIndex[varIndex] = variable;
-            if (isUnrestricted) {
-                this.unrestrictedVariables[varIndex] = true;
-            }
-            this.nVariables += 1;
-            if (this.tableauInitialized === true) {
-                this.tableau.addVariable(variable);
-            }
-            return variable;
-        }
-        _removeConstraint(constraint) {
-            const idx = this.constraints.indexOf(constraint);
-            if (idx === -1) {
-                // eslint-disable-next-line no-console
-                console.warn("[Model.removeConstraint] Constraint not present in model");
-                return;
-            }
-            this.constraints.splice(idx, 1);
-            this.nConstraints -= 1;
-            if (this.tableauInitialized === true) {
-                this.tableau.removeConstraint(constraint);
-            }
-            if (constraint.relaxation) {
-                this.removeVariable(constraint.relaxation);
-            }
-        }
-        //-------------------------------------------------------------------
-        // For dynamic model modification
-        //-------------------------------------------------------------------
-        removeConstraint(constraint) {
-            if (constraint.isEquality) {
-                const equalityConstraint = constraint;
-                this._removeConstraint(equalityConstraint.upperBound);
-                this._removeConstraint(equalityConstraint.lowerBound);
-            }
-            else {
-                this._removeConstraint(constraint);
-            }
-            return this;
-        }
-        removeVariable(variable) {
-            const idx = this.variables.indexOf(variable);
-            if (idx === -1) {
-                // eslint-disable-next-line no-console
-                console.warn("[Model.removeVariable] Variable not present in model");
-                return;
-            }
-            this.variables.splice(idx, 1);
-            if (this.tableauInitialized === true) {
-                this.tableau.removeVariable(variable);
-            }
-            return this;
-        }
-        updateRightHandSide(constraint, difference) {
-            if (this.tableauInitialized === true) {
-                this.tableau.updateRightHandSide(constraint, difference);
-            }
-            return this;
-        }
-        updateConstraintCoefficient(constraint, variable, difference) {
-            if (this.tableauInitialized === true) {
-                this.tableau.updateConstraintCoefficient(constraint, variable, difference);
-            }
-            return this;
-        }
-        setCost(cost, variable) {
-            let difference = cost - variable.cost;
-            if (this.isMinimization === false) {
-                difference = -difference;
-            }
-            variable.cost = cost;
-            this.tableau.updateCost(variable, difference);
-            return this;
-        }
-        //-------------------------------------------------------------------
-        //-------------------------------------------------------------------
-        loadJson(jsonModel) {
-            this.isMinimization = jsonModel.opType !== "max";
-            const variables = jsonModel.variables;
-            const constraints = jsonModel.constraints;
-            const constraintsMin = {};
-            const constraintsMax = {};
-            // Instantiating constraints
-            const constraintIds = Object.keys(constraints);
-            const nConstraintIds = constraintIds.length;
-            for (let c = 0; c < nConstraintIds; c += 1) {
-                const constraintId = constraintIds[c];
-                const constraint = constraints[constraintId];
-                const equal = constraint.equal;
-                const weight = constraint.weight;
-                const priority = constraint.priority;
-                const relaxed = weight !== undefined || priority !== undefined;
-                let lowerBound;
-                let upperBound;
-                if (equal === undefined) {
-                    const min = constraint.min;
-                    if (min !== undefined) {
-                        lowerBound = this.greaterThan(min);
-                        constraintsMin[constraintId] = lowerBound;
-                        if (relaxed) {
-                            lowerBound.relax(weight, priority);
-                        }
-                    }
-                    const max = constraint.max;
-                    if (max !== undefined) {
-                        upperBound = this.smallerThan(max);
-                        constraintsMax[constraintId] = upperBound;
-                        if (relaxed) {
-                            upperBound.relax(weight, priority);
-                        }
-                    }
-                }
-                else {
-                    lowerBound = this.greaterThan(equal);
-                    constraintsMin[constraintId] = lowerBound;
-                    upperBound = this.smallerThan(equal);
-                    constraintsMax[constraintId] = upperBound;
-                    const equality = new Equality(lowerBound, upperBound);
-                    if (relaxed) {
-                        equality.relax(weight, priority);
-                    }
-                }
-            }
-            const variableIds = Object.keys(variables);
-            const nVariables = variableIds.length;
-            // Parse solver options
-            this.tolerance = jsonModel.tolerance || 0;
-            if (jsonModel.timeout) {
-                this.timeout = jsonModel.timeout;
-            }
-            // Options object takes precedence over top-level properties
-            if (jsonModel.options) {
-                if (jsonModel.options.timeout) {
-                    this.timeout = jsonModel.options.timeout;
-                }
-                if (this.tolerance === 0) {
-                    this.tolerance = jsonModel.options.tolerance || 0;
-                }
-                if (jsonModel.options.useMIRCuts) {
-                    this.useMIRCuts = jsonModel.options.useMIRCuts;
-                }
-                // Cycle detection defaults to true
-                if (typeof jsonModel.options.exitOnCycles === "undefined") {
-                    this.checkForCycles = true;
-                }
-                else {
-                    this.checkForCycles = jsonModel.options.exitOnCycles;
-                }
-                if (jsonModel.options.keep_solutions) {
-                    this.keep_solutions = jsonModel.options.keep_solutions;
-                }
-                else {
-                    this.keep_solutions = false;
-                }
-                if (jsonModel.options.presolve !== undefined) {
-                    this.usePresolve = jsonModel.options.presolve;
-                }
-            }
-            const integerVarIds = jsonModel.ints || {};
-            const binaryVarIds = jsonModel.binaries || {};
-            const unrestrictedVarIds = jsonModel.unrestricted || {};
-            // Instantiating variables and constraint terms
-            const objectiveName = jsonModel.optimize;
-            // Check if objectiveName exists as a coefficient key in any variable.
-            // If not, and it matches a variable name, the user wants to optimize
-            // that variable directly (implicit cost of 1).
-            const objectiveIsAttribute = variableIds.some((id) => objectiveName in variables[id]);
-            const objectiveIsVariable = !objectiveIsAttribute && variableIds.includes(objectiveName);
-            for (let v = 0; v < nVariables; v += 1) {
-                // Creation of the variables
-                const variableId = variableIds[v];
-                const variableConstraints = variables[variableId];
-                const cost = objectiveIsVariable
-                    ? variableId === objectiveName
-                        ? 1
-                        : 0
-                    : variableConstraints[objectiveName] || 0;
-                const isBinary = !!binaryVarIds[variableId];
-                const isInteger = !!integerVarIds[variableId] || isBinary;
-                const isUnrestricted = !!unrestrictedVarIds[variableId];
-                const variable = this.addVariable(cost, variableId, isInteger, isUnrestricted);
-                if (isBinary) {
-                    // Creating an upperbound constraint for this variable
-                    this.smallerThan(1).addTerm(1, variable);
-                }
-                const constraintNames = Object.keys(variableConstraints);
-                for (let c = 0; c < constraintNames.length; c += 1) {
-                    const constraintName = constraintNames[c];
-                    if (constraintName === objectiveName) {
-                        continue;
-                    }
-                    const coefficient = variableConstraints[constraintName];
-                    const constraintMin = constraintsMin[constraintName];
-                    if (constraintMin !== undefined) {
-                        constraintMin.addTerm(coefficient, variable);
-                    }
-                    const constraintMax = constraintsMax[constraintName];
-                    if (constraintMax !== undefined) {
-                        constraintMax.addTerm(coefficient, variable);
-                    }
-                }
-            }
-            return this;
-        }
-        //-------------------------------------------------------------------
-        //-------------------------------------------------------------------
-        getNumberOfIntegerVariables() {
-            return this.integerVariables.length;
-        }
-        solve() {
-            // Apply presolve to reduce problem size
-            if (this.usePresolve && this.presolveResult === null) {
-                this.presolveResult = presolve(this);
-                if (this.presolveResult.isInfeasible) {
-                    // Problem is infeasible - return early
-                    this.tableau.feasible = false;
-                    return this.tableau.getSolution();
-                }
-                // Apply fixed variables to constraints
-                this.applyPresolveReductions(this.presolveResult);
-            }
-            // Setting tableau if not done
-            if (this.tableauInitialized === false) {
-                this.tableau.setModel(this);
-                this.tableauInitialized = true;
-            }
-            return this.tableau.solve();
-        }
-        /**
-         * Apply presolve reductions to the model.
-         * Sets fixed variable values and removes redundant constraints.
-         */
-        applyPresolveReductions(result) {
-            // Set fixed variable values
-            for (const [variable, value] of result.fixedVariables) {
-                variable.value = value;
-                // Zero out the cost since variable is fixed
-                variable.cost = 0;
-            }
-            // Note: We don't actually remove constraints/variables from the model
-            // as that would require complex bookkeeping. Instead, the presolve
-            // information is used to detect early infeasibility and fix variable values.
-            // A more aggressive presolve would rebuild the model without fixed variables.
-        }
-        isFeasible() {
-            return this.tableau.feasible;
-        }
-        save() {
-            this.tableau.save();
-        }
-        restore() {
-            this.tableau.restore();
-        }
-        activateMIRCuts(useMIRCuts) {
-            this.useMIRCuts = useMIRCuts;
-        }
-        debug(debugCheckForCycles) {
-            this.checkForCycles = debugCheckForCycles;
-        }
-        log(message) {
-            return this.tableau.log(message);
-        }
-    }
-
-    /**
-     * Common typos and their corrections for model properties.
-     */
-    const PROPERTY_TYPOS = {
-        optype: "opType",
-        OpType: "opType",
-        op_type: "opType",
-        type: "opType",
-        optimise: "optimize",
-        Optimize: "optimize",
-        objective: "optimize",
-        constraint: "constraints",
-        Constraints: "constraints",
-        variable: "variables",
-        Variables: "variables",
-        vars: "variables",
-        int: "ints",
-        integers: "ints",
-        Ints: "ints",
-        binary: "binaries",
-        Binaries: "binaries",
-    };
-    /**
-     * Common typos for constraint properties.
-     */
-    const CONSTRAINT_TYPOS = {
-        minimum: "min",
-        maximum: "max",
-        Min: "min",
-        Max: "max",
-        eq: "equal",
-        equals: "equal",
-        Equal: "equal",
-    };
-    /**
-     * Checks for common typos in model properties and logs warnings.
-     *
-     * This helps users identify issues like using 'optype' instead of 'opType'
-     * which would cause the solver to silently use default behavior.
-     */
-    function WarnOnTypos(model) {
-        const modelKeys = Object.keys(model);
-        // Check top-level property typos
-        for (const key of modelKeys) {
-            const correction = PROPERTY_TYPOS[key];
-            if (correction) {
-                console.warn(`[jsLPSolver] Warning: Model has '${key}' but expected '${correction}'. ` +
-                    `This may cause unexpected behavior.`);
-            }
-        }
-        // Check for missing required properties
-        if (!model.optimize && !modelKeys.some((k) => PROPERTY_TYPOS[k] === "optimize")) {
-            console.warn(`[jsLPSolver] Warning: Model is missing 'optimize' property. ` +
-                `The solver needs to know which attribute to optimize.`);
-        }
-        if (!model.opType && !modelKeys.some((k) => PROPERTY_TYPOS[k] === "opType")) {
-            console.warn(`[jsLPSolver] Warning: Model is missing 'opType' property. ` +
-                `Defaulting to 'max'. Use 'opType: "max"' or 'opType: "min"' to be explicit.`);
-        }
-        // Check constraint property typos
-        if (model.constraints) {
-            for (const [constraintName, constraint] of Object.entries(model.constraints)) {
-                if (typeof constraint === "object" && constraint !== null) {
-                    for (const prop of Object.keys(constraint)) {
-                        const correction = CONSTRAINT_TYPOS[prop];
-                        if (correction) {
-                            console.warn(`[jsLPSolver] Warning: Constraint '${constraintName}' has '${prop}' ` +
-                                `but expected '${correction}'.`);
-                        }
-                    }
-                }
-            }
-        }
-        return model;
-    }
-    /**
-     * Renames objective attributes that conflict with constraint names.
-     *
-     * If the optimize attribute is also used as a constraint name, this function
-     * creates a new random attribute name to avoid the collision.
-     */
-    function CleanObjectiveAttributes(model) {
-        let fakeAttr;
-        let x;
-        let z;
-        if (typeof model.optimize === "string") {
-            if (model.constraints[model.optimize]) {
-                // Conflict: objective name matches a constraint name
-                fakeAttr = Math.random();
-                for (x in model.variables) {
-                    if (model.variables[x][model.optimize]) {
-                        model.variables[x][fakeAttr] = model.variables[x][model.optimize];
-                    }
-                }
-                model.constraints[fakeAttr] = model.constraints[model.optimize];
-                delete model.constraints[model.optimize];
-                return model;
-            }
-            return model;
-        }
-        else {
-            // Multi-objective case
-            for (z in model.optimize) {
-                if (model.constraints[z]) {
-                    if (model.constraints[z] === "equal") {
-                        // Can't optimize an equality-constrained attribute
-                        delete model.optimize[z];
-                    }
-                    else {
-                        fakeAttr = Math.random();
-                        for (x in model.variables) {
-                            if (model.variables[x][z]) {
-                                model.variables[x][fakeAttr] = model.variables[x][z];
-                            }
-                        }
-                        model.constraints[fakeAttr] = model.constraints[z];
-                        delete model.constraints[z];
-                    }
-                }
-            }
-            return model;
-        }
-    }
-
-    var validation = /*#__PURE__*/Object.freeze({
-        __proto__: null,
-        CleanObjectiveAttributes: CleanObjectiveAttributes,
-        WarnOnTypos: WarnOnTypos
-    });
-
-    const External = {};
-
-    /**
-     * Create a structured, JSON-friendly clone of the incoming model so we can
-     * mutate it freely during the multi-objective solve without affecting callers.
-     */
-    function cloneModel(model) {
-        return JSON.parse(JSON.stringify(model));
-    }
-    function asPolyoptSolution(value) {
-        if (value && typeof value === "object") {
-            return value;
-        }
-        throw new Error("Polyopt requires the solver to return an object result.");
-    }
-    /**
-     * Populate the solution object with synthetic values for any objective
-     * attribute that is not a standalone variable by aggregating contributions
-     * from the model's variables.
-     */
-    function backfillObjectiveAttributes(solution, workingModel, objectiveKeys) {
-        for (const attribute of objectiveKeys) {
-            // Skip attributes that already exist as explicit variables.
-            if (workingModel.variables[attribute]) {
-                continue;
-            }
-            if (typeof solution[attribute] !== "number") {
-                solution[attribute] = 0;
-            }
-            for (const [variableName, coefficients] of Object.entries(workingModel.variables)) {
-                const variableContribution = coefficients[attribute];
-                const solvedValue = solution[variableName];
-                if (typeof variableContribution === "number" && typeof solvedValue === "number") {
-                    solution[attribute] += solvedValue * variableContribution;
-                }
-            }
-        }
-    }
-    /**
-     * Build a string key for a solution vector so we can detect identical vertices
-     * (within a small rounding tolerance) and avoid double-counting them when
-     * computing the midpoint.
-     */
-    function buildVectorKey(solution, objectiveKeys) {
-        const suffix = objectiveKeys
-            .map((key) => {
-            const value = solution[key];
-            // Round to three decimals so tiny floating point differences do not
-            // create distinct vector identifiers.
-            return typeof value === "number" ? Math.round(value * 1000) / 1000 : 0;
-        })
-            .join("-");
-        return `base-${suffix}`;
-    }
-    /**
-     * Ensure each vertex object contains all attribute keys and capture the min/max
-     * range for each objective across the Pareto set.
-     */
-    function computeRanges(vertices) {
-        var _a;
-        const ranges = {};
-        // First pass: establish keys and initial ranges from observed values.
-        for (const vertex of vertices) {
-            for (const [key, value] of Object.entries(vertex)) {
-                if (typeof value !== "number") {
-                    continue;
-                }
-                const current = (_a = ranges[key]) !== null && _a !== void 0 ? _a : {
-                    min: Number.POSITIVE_INFINITY,
-                    max: Number.NEGATIVE_INFINITY,
-                };
-                ranges[key] = {
-                    min: Math.min(current.min, value),
-                    max: Math.max(current.max, value),
-                };
-            }
-        }
-        // Second pass: fill missing attributes with zero so all vertices are aligned
-        // and ranges account for implicit zeros.
-        for (const vertex of vertices) {
-            for (const key of Object.keys(ranges)) {
-                if (typeof vertex[key] !== "number") {
-                    vertex[key] = 0;
-                }
-                ranges[key].min = Math.min(ranges[key].min, vertex[key]);
-                ranges[key].max = Math.max(ranges[key].max, vertex[key]);
-            }
-        }
-        // Normalize any untouched ranges to zero so callers never see infinities.
-        for (const [key, range] of Object.entries(ranges)) {
-            if (!Number.isFinite(range.min)) {
-                ranges[key] = { min: 0, max: 0 };
-            }
-        }
-        return ranges;
-    }
-    /**
-     * Solve a model with multiple objective functions by optimizing each objective
-     * independently, collecting the resulting Pareto vertices, and solving a
-     * derived model that targets the midpoint across all objectives.
-     */
-    function Polyopt(solver, model) {
-        const workingModel = cloneModel(model);
-        const objectives = workingModel.optimize;
-        const objectiveKeys = Object.keys(objectives);
-        if (objectiveKeys.length === 0) {
-            throw new Error("Multi-objective solve requires at least one objective definition.");
-        }
-        // We'll replace optimize/opType repeatedly, so start with a clean slate.
-        const workingRecord = workingModel;
-        delete workingRecord.optimize;
-        delete workingRecord.opType;
-        const aggregatedTargets = {};
-        const uniqueVectors = new Set();
-        const paretoVertices = [];
-        for (const key of objectiveKeys) {
-            aggregatedTargets[key] = 0;
-        }
-        for (const objectiveName of objectiveKeys) {
-            // Configure the working model to focus solely on the current objective.
-            workingModel.optimize = objectiveName;
-            workingModel.opType = objectives[objectiveName];
-            const solution = asPolyoptSolution(solver.Solve(workingModel, undefined, undefined, true));
-            // Ensure attributes that are not explicit variables still get values we can compare.
-            backfillObjectiveAttributes(solution, workingModel, objectiveKeys);
-            const vectorKey = buildVectorKey(solution, objectiveKeys);
-            if (uniqueVectors.has(vectorKey)) {
-                continue;
-            }
-            uniqueVectors.add(vectorKey);
-            for (const key of objectiveKeys) {
-                const value = solution[key];
-                if (typeof value === "number") {
-                    aggregatedTargets[key] += value;
-                }
-            }
-            // Strip metadata so each Pareto vertex only contains value-bearing fields.
-            const { feasible: _feasible, result: _result, bounded: _bounded, ...paretoPayload } = solution;
-            paretoVertices.push(paretoPayload);
-        }
-        // Derive equality constraints that represent the averaged objective values.
-        for (const key of objectiveKeys) {
-            workingModel.constraints[key] = { equal: aggregatedTargets[key] / uniqueVectors.size };
-        }
-        // Add a synthetic objective so the solver has something concrete to maximize.
-        const syntheticObjective = `cheater-${Math.random()}`;
-        workingModel.optimize = syntheticObjective;
-        workingModel.opType = "max";
-        for (const variable of Object.values(workingModel.variables)) {
-            variable[syntheticObjective] = 1;
-        }
-        const ranges = computeRanges(paretoVertices);
-        const midpoint = asPolyoptSolution(solver.Solve(workingModel, undefined, undefined, true));
-        return {
-            midpoint,
-            vertices: paretoVertices,
-            ranges,
-        };
-    }
-
-    function getDefaultExportFromCjs (x) {
-    	return x && x.__esModule && Object.prototype.hasOwnProperty.call(x, 'default') ? x['default'] : x;
-    }
-
-    /**
-     * @file src/external/lpsolve/reformat.js
-     * @description LP format conversion utilities
-     *
-     * Converts between jsLPSolver's JSON model format and the standard
-     * LP file format used by lp_solve and other solvers:
-     * - to_JSON: Parse LP text format into JSON model
-     * - to_lpsolve: Convert JSON model to LP text format
-     *
-     * Supports objectives, constraints, integer/binary variables.
-     */
-
-    /*global describe*/
-    /*global require*/
-    /*global module*/
-    /*global it*/
-    /*global console*/
-    /*global process*/
-    /*jshint -W083 */
-    function to_JSON(input) {
-        var rxo = {
-                /* jshint ignore:start */
-                is_blank: /^\W{0,}$/,
-                is_objective: /(max|min)(imize){0,}\:/i,
-                is_int: /^(?!\/\*)\W{0,}int/i,
-                is_bin: /^(?!\/\*)\W{0,}bin/i,
-                is_constraint: /(\>|\<){0,}\=/i,
-                is_unrestricted: /^\S{0,}unrestricted/i,
-                parse_lhs: /(\-|\+){0,1}\s{0,1}\d{0,}\.{0,}\d{0,}\s{0,}[A-Za-z]\S{0,}/gi,
-                parse_rhs: /(\-|\+){0,1}\d{1,}\.{0,}\d{0,}\W{0,}\;{0,1}$/i,
-                parse_dir: /(\>|\<){0,}\=/gi,
-                parse_int: /[^\s|^\,]+/gi,
-                parse_bin: /[^\s|^\,]+/gi,
-                get_num: /(\-|\+){0,1}(\W|^)\d+\.{0,1}\d{0,}/g,
-                get_word: /[A-Za-z].*/,
-                /* jshint ignore:end */
-            },
-            model = {
-                opType: "",
-                optimize: "_obj",
-                constraints: {},
-                variables: {},
-            },
-            constraints = {
-                ">=": "min",
-                "<=": "max",
-                "=": "equal",
-            },
-            tmp = "",
-            ary = null,
-            hldr = "",
-            hldr2 = "",
-            constraint = "",
-            rhs = 0;
-
-        // Handle input if its coming
-        // to us as a hard string
-        // instead of as an array of
-        // strings
-        if (typeof input === "string") {
-            input = input.split("\n");
-        }
-
-        // Start iterating over the rows
-        // to see what all we have
-        for (var i = 0; i < input.length; i++) {
-            constraint = "__" + i;
-
-            // Get the string we're working with
-            tmp = input[i];
-
-            // Reset the array
-            ary = null;
-
-            // Test to see if we're the objective
-            if (rxo.is_objective.test(tmp)) {
-                // Set up in model the opType
-                model.opType = tmp.match(/(max|min)/gi)[0];
-
-                // Pull apart lhs
-                ary = tmp
-                    .match(rxo.parse_lhs)
-                    .map(function (d) {
-                        return d.replace(/\s+/, "");
-                    })
-                    .slice(1);
-
-                // *** STEP 1 *** ///
-                // Get the variables out
-                ary.forEach(function (d) {
-                    // Get the number if its there
-                    hldr = d.match(rxo.get_num);
-
-                    // If it isn't a number, it might
-                    // be a standalone variable
-                    if (hldr === null) {
-                        if (d.substr(0, 1) === "-") {
-                            hldr = -1;
-                        } else {
-                            hldr = 1;
-                        }
-                    } else {
-                        hldr = hldr[0];
-                    }
-
-                    hldr = parseFloat(hldr);
-
-                    // Get the variable type
-                    hldr2 = d.match(rxo.get_word)[0].replace(/\;$/, "");
-
-                    // Make sure the variable is in the model
-                    model.variables[hldr2] = model.variables[hldr2] || {};
-                    model.variables[hldr2]._obj = hldr;
-                });
-                ////////////////////////////////////
-            } else if (rxo.is_int.test(tmp)) {
-                // Get the array of ints
-                ary = tmp.match(rxo.parse_int).slice(1);
-
-                // Since we have an int, our model should too
-                model.ints = model.ints || {};
-
-                ary.forEach(function (d) {
-                    d = d.replace(";", "");
-                    model.ints[d] = 1;
-                });
-                ////////////////////////////////////
-            } else if (rxo.is_bin.test(tmp)) {
-                // Get the array of bins
-                ary = tmp.match(rxo.parse_bin).slice(1);
-
-                // Since we have an binary, our model should too
-                model.binaries = model.binaries || {};
-
-                ary.forEach(function (d) {
-                    d = d.replace(";", "");
-                    model.binaries[d] = 1;
-                });
-                ////////////////////////////////////
-            } else if (rxo.is_constraint.test(tmp)) {
-                var separatorIndex = tmp.indexOf(":");
-                var constraintExpression = separatorIndex === -1 ? tmp : tmp.slice(separatorIndex + 1);
-
-                // Pull apart lhs
-                ary = constraintExpression.match(rxo.parse_lhs).map(function (d) {
-                    return d.replace(/\s+/, "");
-                });
-
-                // *** STEP 1 *** ///
-                // Get the variables out
-                ary.forEach(function (d) {
-                    // Get the number if its there
-                    hldr = d.match(rxo.get_num);
-
-                    if (hldr === null) {
-                        if (d.substr(0, 1) === "-") {
-                            hldr = -1;
-                        } else {
-                            hldr = 1;
-                        }
-                    } else {
-                        hldr = hldr[0];
-                    }
-
-                    hldr = parseFloat(hldr);
-
-                    // Get the variable name
-                    hldr2 = d.match(rxo.get_word)[0];
-
-                    // Make sure the variable is in the model
-                    model.variables[hldr2] = model.variables[hldr2] || {};
-                    model.variables[hldr2][constraint] = hldr;
-                });
-
-                // *** STEP 2 *** ///
-                // Get the RHS out
-                rhs = parseFloat(tmp.match(rxo.parse_rhs)[0]);
-
-                // *** STEP 3 *** ///
-                // Get the Constrainer out
-                tmp = constraints[tmp.match(rxo.parse_dir)[0]];
-                model.constraints[constraint] = model.constraints[constraint] || {};
-                model.constraints[constraint][tmp] = rhs;
-                ////////////////////////////////////
-            } else if (rxo.is_unrestricted.test(tmp)) {
-                // Get the array of unrestricted
-                ary = tmp.match(rxo.parse_int).slice(1);
-
-                // Since we have an int, our model should too
-                model.unrestricted = model.unrestricted || {};
-
-                ary.forEach(function (d) {
-                    d = d.replace(";", "");
-                    model.unrestricted[d] = 1;
-                });
-            }
-        }
-        return model;
-    }
-
-    /*************************************************************
-     * Method: from_JSON
-     * Scope: Public:
-     * Agruments: model: The model we want solver to operate on
-     * Purpose: Convert a friendly JSON model into a model for a
-     *          real solving library...in this case
-     *          lp_solver
-     **************************************************************/
-    function from_JSON(model) {
-        // Make sure we at least have a model
-        if (!model) {
-            throw new Error("Solver requires a model to operate on");
-        }
-
-        var output = "",
-            lookup = {
-                max: "<=",
-                min: ">=",
-                equal: "=",
-            },
-            rxClean = new RegExp("[^A-Za-z0-9_\[\{\}\/\.\&\#\$\%\~\'\@\^]", "gi");
-
-        // Build the objective statement
-
-        if (model.opType) {
-            output += model.opType + ":";
-
-            // Iterate over the variables
-            for (var x in model.variables) {
-                // Give each variable a self of 1 unless
-                // it exists already
-                model.variables[x][x] = model.variables[x][x] ? model.variables[x][x] : 1;
-
-                // Does our objective exist here?
-                if (model.variables[x][model.optimize]) {
-                    output += " " + model.variables[x][model.optimize] + " " + x.replace(rxClean, "_");
-                }
-            }
-        } else {
-            output += "max:";
-        }
-
-        // Add some closure to our line thing
-        output += ";\n\n";
-
-        // And now... to iterate over the constraints
-        for (var xx in model.constraints) {
-            for (var y in model.constraints[xx]) {
-                if (typeof lookup[y] !== "undefined") {
-                    for (var z in model.variables) {
-                        // Does our Constraint exist here?
-                        if (typeof model.variables[z][xx] !== "undefined") {
-                            output += " " + model.variables[z][xx] + " " + z.replace(rxClean, "_");
-                        }
-                    }
-                    // Add the constraint type and value...
-
-                    output += " " + lookup[y] + " " + model.constraints[xx][y];
-                    output += ";\n";
-                }
-            }
-        }
-
-        // Are there any ints?
-        if (model.ints) {
-            output += "\n\n";
-            for (var xxx in model.ints) {
-                output += "int " + xxx.replace(rxClean, "_") + ";\n";
-            }
-        }
-
-        // Are there any unrestricted?
-        if (model.unrestricted) {
-            output += "\n\n";
-            for (var xxxx in model.unrestricted) {
-                output += "unrestricted " + xxxx.replace(rxClean, "_") + ";\n";
-            }
-        }
-
-        // And kick the string back
-        return output;
-    }
-
-    var reformat = function (model) {
-        // If the user is giving us an array
-        // or a string, convert it to a JSON Model
-        // otherwise, spit it out as a string
-        if (model.length) {
-            return to_JSON(model);
-        } else {
-            return from_JSON(model);
-        }
-    };
-
-    var ReformatLP = /*@__PURE__*/getDefaultExportFromCjs(reformat);
-
-    function createCut$1(type, varIndex, value) {
-        return { type, varIndex, value };
-    }
-    function createBranch$1(relaxedEvaluation, cuts, depth, branchVarIndex, branchDirection, branchFractionality, parentEvaluation) {
-        return {
-            relaxedEvaluation,
-            cuts,
-            depth,
-            branchVarIndex,
-            branchDirection,
-            branchFractionality,
-            parentEvaluation,
-        };
-    }
-    /**
-     * Enhanced branch-and-cut with:
-     * - Pseudocost branching
-     * - Hybrid node selection (depth-first early, best-first later)
-     * - Diving heuristic for quick feasible solutions
-     */
-    function createEnhancedBranchAndCutService(options = {}) {
-        const { nodeSelection = "hybrid", branching = "pseudocost", useDiving: _useDiving = true, // Reserved for future diving heuristic
-        strongBranchingCandidates = 5, } = options;
-        // Pseudocost data per variable index
-        const pseudoCosts = new Map();
-        const getPseudoCost = (varIndex) => {
-            let data = pseudoCosts.get(varIndex);
-            if (!data) {
-                data = { upSum: 0, upCount: 0, downSum: 0, downCount: 0 };
-                pseudoCosts.set(varIndex, data);
-            }
-            return data;
-        };
-        const updatePseudoCost = (varIndex, direction, improvement, fraction) => {
-            const data = getPseudoCost(varIndex);
-            const normalizedImprovement = improvement / (direction === "up" ? 1 - fraction : fraction);
-            if (direction === "up") {
-                data.upSum += normalizedImprovement;
-                data.upCount++;
-            }
-            else {
-                data.downSum += normalizedImprovement;
-                data.downCount++;
-            }
-        };
-        const getScore = (varIndex, fraction) => {
-            const data = getPseudoCost(varIndex);
-            // Use geometric mean of up and down pseudocosts
-            const upPseudo = data.upCount > 0 ? data.upSum / data.upCount : 1;
-            const downPseudo = data.downCount > 0 ? data.downSum / data.downCount : 1;
-            const upEstimate = upPseudo * (1 - fraction);
-            const downEstimate = downPseudo * fraction;
-            // Product score (like SCIP's default)
-            return Math.max(upEstimate, 1e-6) * Math.max(downEstimate, 1e-6);
-        };
-        const selectBranchingVariable = (tableau, _currentEval) => {
-            const width = tableau.width;
-            const matrix = tableau.matrix;
-            const rhsColumn = tableau.rhsColumn;
-            const integerVars = tableau.model.integerVariables;
-            const precision = tableau.precision;
-            let candidates = [];
-            // Collect fractional variables
-            for (const variable of integerVars) {
-                const varIndex = variable.index;
-                const row = tableau.rowByVarIndex[varIndex];
-                if (row !== -1) {
-                    const value = matrix[row * width + rhsColumn];
-                    const fraction = Math.abs(value - Math.round(value));
-                    if (fraction > precision) {
-                        candidates.push({ index: varIndex, value, fraction });
-                    }
-                }
-            }
-            if (candidates.length === 0)
-                return null;
-            if (branching === "most-fractional") {
-                // Original strategy - pick most fractional
-                candidates.sort((a, b) => b.fraction - a.fraction);
-                return { index: candidates[0].index, value: candidates[0].value };
-            }
-            if (branching === "pseudocost") {
-                // Score by pseudocosts
-                let bestScore = -Infinity;
-                let bestCandidate = candidates[0];
-                for (const candidate of candidates) {
-                    const score = getScore(candidate.index, candidate.fraction);
-                    if (score > bestScore) {
-                        bestScore = score;
-                        bestCandidate = candidate;
-                    }
-                }
-                return { index: bestCandidate.index, value: bestCandidate.value };
-            }
-            if (branching === "strong") {
-                // Strong branching on top candidates
-                // Sort by most fractional first
-                candidates.sort((a, b) => b.fraction - a.fraction);
-                candidates = candidates.slice(0, strongBranchingCandidates);
-                let bestScore = -Infinity;
-                let bestCandidate = candidates[0];
-                // For strong branching, we'd solve LP relaxations
-                // Here we use a simplified version with pseudocost estimation
-                for (const candidate of candidates) {
-                    const data = getPseudoCost(candidate.index);
-                    // If we have enough pseudocost data, use it
-                    if (data.upCount >= 2 && data.downCount >= 2) {
-                        const score = getScore(candidate.index, candidate.fraction);
-                        if (score > bestScore) {
-                            bestScore = score;
-                            bestCandidate = candidate;
-                        }
-                    }
-                    else {
-                        // Fall back to most fractional
-                        const score = candidate.fraction * (1 - candidate.fraction);
-                        if (score > bestScore) {
-                            bestScore = score;
-                            bestCandidate = candidate;
-                        }
-                    }
-                }
-                return { index: bestCandidate.index, value: bestCandidate.value };
-            }
-            return { index: candidates[0].index, value: candidates[0].value };
-        };
-        const applyCuts = (tableau, branchingCuts) => {
-            var _a;
-            tableau.restore();
-            tableau.addCutConstraints(branchingCuts);
-            tableau.simplex();
-            if (((_a = tableau.model) === null || _a === void 0 ? void 0 : _a.useMIRCuts) && tableau.feasible) {
-                let fractionalVolumeImproved = true;
-                let mirIterations = 0;
-                const maxMIRIterations = 3;
-                while (fractionalVolumeImproved && mirIterations < maxMIRIterations) {
-                    const fractionalVolumeBefore = tableau.computeFractionalVolume(true);
-                    tableau.applyMIRCuts();
-                    tableau.simplex();
-                    const fractionalVolumeAfter = tableau.computeFractionalVolume(true);
-                    mirIterations++;
-                    if (fractionalVolumeAfter >= 0.9 * fractionalVolumeBefore) {
-                        fractionalVolumeImproved = false;
-                    }
-                }
-            }
-        };
-        const branchAndCut = (tableau) => {
-            var _a, _b, _c, _d, _e;
-            const branches = new BranchMinHeap();
-            const depthFirstStack = [];
-            let iterations = 0;
-            const tolerance = (_b = (_a = tableau.model) === null || _a === void 0 ? void 0 : _a.tolerance) !== null && _b !== void 0 ? _b : 0;
-            let toleranceFlag = true;
-            let terminalTime = 1e99;
-            if ((_c = tableau.model) === null || _c === void 0 ? void 0 : _c.timeout) {
-                terminalTime = Date.now() + tableau.model.timeout;
-            }
-            let bestEvaluation = Infinity;
-            let bestBranch = null;
-            const bestOptionalObjectivesEvaluations = [];
-            for (let oInit = 0; oInit < tableau.optionalObjectives.length; oInit += 1) {
-                bestOptionalObjectivesEvaluations.push(Infinity);
-            }
-            // Configuration for hybrid node selection
-            const switchTobestFirstAfterSolutions = 1;
-            let solutionsFound = 0;
-            let useDepthFirst = nodeSelection === "depth-first" || nodeSelection === "hybrid";
-            const branch = createBranch$1(-Infinity, [], 0);
-            let acceptableThreshold;
-            if (useDepthFirst) {
-                depthFirstStack.push(branch);
-            }
-            else {
-                branches.push(branch);
-            }
-            while ((useDepthFirst ? depthFirstStack.length > 0 : !branches.isEmpty()) &&
-                toleranceFlag === true &&
-                Date.now() < terminalTime) {
-                if ((_d = tableau.model) === null || _d === void 0 ? void 0 : _d.isMinimization) {
-                    acceptableThreshold = tableau.bestPossibleEval * (1 + tolerance);
-                }
-                else {
-                    acceptableThreshold = tableau.bestPossibleEval * (1 - tolerance);
-                }
-                if (tolerance > 0 && bestEvaluation < acceptableThreshold) {
-                    toleranceFlag = false;
-                }
-                // Select next node based on strategy
-                let activeBranch;
-                if (useDepthFirst && depthFirstStack.length > 0) {
-                    activeBranch = depthFirstStack.pop();
-                }
-                else if (!branches.isEmpty()) {
-                    activeBranch = branches.pop();
-                }
-                else {
-                    break;
-                }
-                if (activeBranch.relaxedEvaluation >= bestEvaluation) {
-                    continue;
-                }
-                const cuts = activeBranch.cuts;
-                tableau.evaluation;
-                applyCuts(tableau, cuts);
-                iterations++;
-                if (!tableau.feasible) {
-                    continue;
-                }
-                const evaluation = tableau.evaluation;
-                if (evaluation > bestEvaluation) {
-                    continue;
-                }
-                // Update pseudocosts based on observed improvement
-                if (activeBranch.branchVarIndex !== undefined &&
-                    activeBranch.branchDirection !== undefined &&
-                    activeBranch.branchFractionality !== undefined &&
-                    activeBranch.parentEvaluation !== undefined) {
-                    const improvement = Math.abs(evaluation - activeBranch.parentEvaluation);
-                    updatePseudoCost(activeBranch.branchVarIndex, activeBranch.branchDirection, improvement, activeBranch.branchFractionality);
-                }
-                if (evaluation === bestEvaluation) {
-                    let isCurrentEvaluationWorse = true;
-                    for (let o = 0; o < tableau.optionalObjectives.length; o++) {
-                        if (tableau.optionalObjectives[o].reducedCosts[0] >
-                            bestOptionalObjectivesEvaluations[o]) {
-                            break;
-                        }
-                        else if (tableau.optionalObjectives[o].reducedCosts[0] <
-                            bestOptionalObjectivesEvaluations[o]) {
-                            isCurrentEvaluationWorse = false;
-                            break;
-                        }
-                    }
-                    if (isCurrentEvaluationWorse) {
-                        continue;
-                    }
-                }
-                if (tableau.isIntegral()) {
-                    tableau.__isIntegral = true;
-                    solutionsFound++;
-                    if (iterations === 1) {
-                        tableau.branchAndCutIterations = iterations;
-                        return;
-                    }
-                    bestBranch = activeBranch;
-                    bestEvaluation = evaluation;
-                    for (let oCopy = 0; oCopy < tableau.optionalObjectives.length; oCopy++) {
-                        bestOptionalObjectivesEvaluations[oCopy] =
-                            tableau.optionalObjectives[oCopy].reducedCosts[0];
-                    }
-                    if ((_e = tableau.model) === null || _e === void 0 ? void 0 : _e.keep_solutions) {
-                        const nowSolution = tableau.model.tableau.getSolution();
-                        const store = nowSolution.generateSolutionSet();
-                        store.result = nowSolution.evaluation;
-                        if (!tableau.model.solutions) {
-                            tableau.model.solutions = [];
-                        }
-                        tableau.model.solutions.push(store);
-                    }
-                    // Switch to best-first after finding solutions
-                    if (nodeSelection === "hybrid" &&
-                        solutionsFound >= switchTobestFirstAfterSolutions) {
-                        useDepthFirst = false;
-                        // Move remaining depth-first nodes to priority queue
-                        while (depthFirstStack.length > 0) {
-                            branches.push(depthFirstStack.pop());
-                        }
-                    }
-                }
-                else {
-                    if (iterations === 1) {
-                        tableau.save();
-                    }
-                    // Use enhanced branching variable selection
-                    const variable = selectBranchingVariable(tableau);
-                    if (!variable)
-                        continue;
-                    const varIndex = variable.index;
-                    const varValue = variable.value;
-                    const cutsHigh = [];
-                    const cutsLow = [];
-                    const nCuts = cuts.length;
-                    for (let c = 0; c < nCuts; c++) {
-                        const cut = cuts[c];
-                        if (cut.varIndex === varIndex) {
-                            if (cut.type === "min") {
-                                cutsLow.push(cut);
-                            }
-                            else {
-                                cutsHigh.push(cut);
-                            }
-                        }
-                        else {
-                            cutsHigh.push(cut);
-                            cutsLow.push(cut);
-                        }
-                    }
-                    const ceilVal = Math.ceil(varValue);
-                    const floorVal = Math.floor(varValue);
-                    const fracUp = ceilVal - varValue; // Distance to ceil
-                    const fracDown = varValue - floorVal; // Distance to floor
-                    const cutHigh = createCut$1("min", varIndex, ceilVal);
-                    cutsHigh.push(cutHigh);
-                    const cutLow = createCut$1("max", varIndex, floorVal);
-                    cutsLow.push(cutLow);
-                    const newDepth = activeBranch.depth + 1;
-                    if (useDepthFirst) {
-                        // Push in reverse order so 'up' branch is explored first
-                        // (often better for minimization with binary vars)
-                        depthFirstStack.push(createBranch$1(evaluation, cutsLow, newDepth, varIndex, "down", fracDown, evaluation));
-                        depthFirstStack.push(createBranch$1(evaluation, cutsHigh, newDepth, varIndex, "up", fracUp, evaluation));
-                    }
-                    else {
-                        branches.push(createBranch$1(evaluation, cutsHigh, newDepth, varIndex, "up", fracUp, evaluation));
-                        branches.push(createBranch$1(evaluation, cutsLow, newDepth, varIndex, "down", fracDown, evaluation));
-                    }
-                }
-            }
-            if (bestBranch !== null) {
-                applyCuts(tableau, bestBranch.cuts);
-            }
-            tableau.branchAndCutIterations = iterations;
-        };
-        return { applyCuts, branchAndCut };
-    }
-
-    function createCheckpoint(tableau) {
-        return {
-            matrix: new Float64Array(tableau.matrix),
-            width: tableau.width,
-            height: tableau.height,
-            nVars: tableau.nVars,
-            varIndexByRow: tableau.varIndexByRow.slice(),
-            varIndexByCol: tableau.varIndexByCol.slice(),
-            rowByVarIndex: tableau.rowByVarIndex.slice(),
-            colByVarIndex: tableau.colByVarIndex.slice(),
-            availableIndexes: tableau.availableIndexes.slice(),
-            lastElementIndex: tableau.lastElementIndex,
-            evaluation: tableau.evaluation,
-            feasible: tableau.feasible,
-        };
-    }
-    function restoreCheckpoint(tableau, checkpoint) {
-        // Only copy if sizes match, otherwise need full restore
-        if (tableau.matrix.length >= checkpoint.matrix.length) {
-            tableau.matrix.set(checkpoint.matrix);
-        }
-        else {
-            tableau.matrix = new Float64Array(checkpoint.matrix);
-        }
-        tableau.width = checkpoint.width;
-        tableau.height = checkpoint.height;
-        tableau.nVars = checkpoint.nVars;
-        // Restore arrays
-        const height = checkpoint.height;
-        for (let i = 0; i < height; i++) {
-            tableau.varIndexByRow[i] = checkpoint.varIndexByRow[i];
-        }
-        tableau.varIndexByRow.length = height;
-        const width = checkpoint.width;
-        for (let i = 0; i < width; i++) {
-            tableau.varIndexByCol[i] = checkpoint.varIndexByCol[i];
-        }
-        tableau.varIndexByCol.length = width;
-        const nVars = checkpoint.nVars;
-        for (let i = 0; i < nVars; i++) {
-            tableau.rowByVarIndex[i] = checkpoint.rowByVarIndex[i];
-            tableau.colByVarIndex[i] = checkpoint.colByVarIndex[i];
-        }
-        tableau.availableIndexes = checkpoint.availableIndexes.slice();
-        tableau.lastElementIndex = checkpoint.lastElementIndex;
-        tableau.evaluation = checkpoint.evaluation;
-        tableau.feasible = checkpoint.feasible;
-    }
-    function createCut(type, varIndex, value) {
-        return { type, varIndex, value };
-    }
-    function createBranch(relaxedEvaluation, cuts, depth, parentCheckpoint, newCut) {
-        return { relaxedEvaluation, cuts, depth, parentCheckpoint, newCut };
-    }
-    function createIncrementalBranchAndCutService(options = {}) {
-        const { nodeSelection = "hybrid", branching = "pseudocost", maxCheckpoints = 50, // Limit checkpoints to avoid memory overhead
-         } = options;
-        const pseudoCosts = new Map();
-        const getPseudoCost = (varIndex) => {
-            let data = pseudoCosts.get(varIndex);
-            if (!data) {
-                data = { upSum: 0, upCount: 0, downSum: 0, downCount: 0 };
-                pseudoCosts.set(varIndex, data);
-            }
-            return data;
-        };
-        const updatePseudoCost = (varIndex, direction, improvement, fraction) => {
-            const data = getPseudoCost(varIndex);
-            const normalizedImprovement = improvement / (direction === "up" ? 1 - fraction : fraction);
-            if (direction === "up") {
-                data.upSum += normalizedImprovement;
-                data.upCount++;
-            }
-            else {
-                data.downSum += normalizedImprovement;
-                data.downCount++;
-            }
-        };
-        const getScore = (varIndex, fraction) => {
-            const data = getPseudoCost(varIndex);
-            const upPseudo = data.upCount > 0 ? data.upSum / data.upCount : 1;
-            const downPseudo = data.downCount > 0 ? data.downSum / data.downCount : 1;
-            const upEstimate = upPseudo * (1 - fraction);
-            const downEstimate = downPseudo * fraction;
-            return Math.max(upEstimate, 1e-6) * Math.max(downEstimate, 1e-6);
-        };
-        const selectBranchingVariable = (tableau) => {
-            const width = tableau.width;
-            const matrix = tableau.matrix;
-            const rhsColumn = tableau.rhsColumn;
-            const integerVars = tableau.model.integerVariables;
-            const precision = tableau.precision;
-            const candidates = [];
-            for (const variable of integerVars) {
-                const varIndex = variable.index;
-                const row = tableau.rowByVarIndex[varIndex];
-                if (row !== -1) {
-                    const value = matrix[row * width + rhsColumn];
-                    const fraction = Math.abs(value - Math.round(value));
-                    if (fraction > precision) {
-                        candidates.push({ index: varIndex, value, fraction });
-                    }
-                }
-            }
-            if (candidates.length === 0)
-                return null;
-            if (branching === "most-fractional") {
-                candidates.sort((a, b) => b.fraction - a.fraction);
-                return candidates[0];
-            }
-            // Pseudocost branching
-            let bestScore = -Infinity;
-            let bestCandidate = candidates[0];
-            for (const candidate of candidates) {
-                const score = getScore(candidate.index, candidate.fraction);
-                if (score > bestScore) {
-                    bestScore = score;
-                    bestCandidate = candidate;
-                }
-            }
-            return bestCandidate;
-        };
-        // Standard applyCuts - restores to root and applies all cuts
-        const applyCuts = (tableau, branchingCuts) => {
-            var _a;
-            tableau.restore();
-            tableau.addCutConstraints(branchingCuts);
-            tableau.simplex();
-            if (((_a = tableau.model) === null || _a === void 0 ? void 0 : _a.useMIRCuts) && tableau.feasible) {
-                let fractionalVolumeImproved = true;
-                let mirIterations = 0;
-                const maxMIRIterations = 3;
-                while (fractionalVolumeImproved && mirIterations < maxMIRIterations) {
-                    const fractionalVolumeBefore = tableau.computeFractionalVolume(true);
-                    tableau.applyMIRCuts();
-                    tableau.simplex();
-                    const fractionalVolumeAfter = tableau.computeFractionalVolume(true);
-                    mirIterations++;
-                    if (fractionalVolumeAfter >= 0.9 * fractionalVolumeBefore) {
-                        fractionalVolumeImproved = false;
-                    }
-                }
-            }
-        };
-        // Incremental applyCuts - uses parent checkpoint if available
-        const applyIncrementalCuts = (tableau, branch) => {
-            var _a;
-            if (branch.parentCheckpoint && branch.newCut) {
-                // Fast path: restore parent and apply only new cut
-                restoreCheckpoint(tableau, branch.parentCheckpoint);
-                tableau.addCutConstraints([branch.newCut]);
-                tableau.simplex();
-            }
-            else {
-                // Fallback: full restore from root
-                tableau.restore();
-                tableau.addCutConstraints(branch.cuts);
-                tableau.simplex();
-            }
-            if (((_a = tableau.model) === null || _a === void 0 ? void 0 : _a.useMIRCuts) && tableau.feasible) {
-                let fractionalVolumeImproved = true;
-                let mirIterations = 0;
-                const maxMIRIterations = 3;
-                while (fractionalVolumeImproved && mirIterations < maxMIRIterations) {
-                    const fractionalVolumeBefore = tableau.computeFractionalVolume(true);
-                    tableau.applyMIRCuts();
-                    tableau.simplex();
-                    const fractionalVolumeAfter = tableau.computeFractionalVolume(true);
-                    mirIterations++;
-                    if (fractionalVolumeAfter >= 0.9 * fractionalVolumeBefore) {
-                        fractionalVolumeImproved = false;
-                    }
-                }
-            }
-        };
-        const branchAndCut = (tableau) => {
-            var _a, _b, _c, _d, _e;
-            const branches = new BranchMinHeap();
-            const depthFirstStack = [];
-            let iterations = 0;
-            let checkpointCount = 0;
-            const tolerance = (_b = (_a = tableau.model) === null || _a === void 0 ? void 0 : _a.tolerance) !== null && _b !== void 0 ? _b : 0;
-            let toleranceFlag = true;
-            let terminalTime = 1e99;
-            if ((_c = tableau.model) === null || _c === void 0 ? void 0 : _c.timeout) {
-                terminalTime = Date.now() + tableau.model.timeout;
-            }
-            let bestEvaluation = Infinity;
-            let bestBranch = null;
-            const bestOptionalObjectivesEvaluations = [];
-            for (let oInit = 0; oInit < tableau.optionalObjectives.length; oInit++) {
-                bestOptionalObjectivesEvaluations.push(Infinity);
-            }
-            const switchToBestFirstAfterSolutions = 1;
-            let solutionsFound = 0;
-            let useDepthFirst = nodeSelection === "depth-first" || nodeSelection === "hybrid";
-            const rootBranch = createBranch(-Infinity, [], 0);
-            if (useDepthFirst) {
-                depthFirstStack.push(rootBranch);
-            }
-            else {
-                branches.push(rootBranch);
-            }
-            while ((useDepthFirst ? depthFirstStack.length > 0 : !branches.isEmpty()) &&
-                toleranceFlag === true &&
-                Date.now() < terminalTime) {
-                let acceptableThreshold;
-                if ((_d = tableau.model) === null || _d === void 0 ? void 0 : _d.isMinimization) {
-                    acceptableThreshold = tableau.bestPossibleEval * (1 + tolerance);
-                }
-                else {
-                    acceptableThreshold = tableau.bestPossibleEval * (1 - tolerance);
-                }
-                if (tolerance > 0 && bestEvaluation < acceptableThreshold) {
-                    toleranceFlag = false;
-                }
-                let activeBranch;
-                if (useDepthFirst && depthFirstStack.length > 0) {
-                    activeBranch = depthFirstStack.pop();
-                }
-                else if (!branches.isEmpty()) {
-                    activeBranch = branches.pop();
-                }
-                else {
-                    break;
-                }
-                if (activeBranch.relaxedEvaluation >= bestEvaluation) {
-                    continue;
-                }
-                const parentEval = tableau.evaluation;
-                // Use incremental restoration if available
-                applyIncrementalCuts(tableau, activeBranch);
-                iterations++;
-                if (!tableau.feasible) {
-                    continue;
-                }
-                const evaluation = tableau.evaluation;
-                if (evaluation > bestEvaluation) {
-                    continue;
-                }
-                // Update pseudocosts
-                if (activeBranch.newCut && parentEval !== 0) {
-                    const improvement = Math.abs(evaluation - parentEval);
-                    const fraction = 0.5;
-                    updatePseudoCost(activeBranch.newCut.varIndex, activeBranch.newCut.type === "min" ? "up" : "down", improvement, fraction);
-                }
-                if (evaluation === bestEvaluation) {
-                    let isCurrentEvaluationWorse = true;
-                    for (let o = 0; o < tableau.optionalObjectives.length; o++) {
-                        if (tableau.optionalObjectives[o].reducedCosts[0] >
-                            bestOptionalObjectivesEvaluations[o]) {
-                            break;
-                        }
-                        else if (tableau.optionalObjectives[o].reducedCosts[0] <
-                            bestOptionalObjectivesEvaluations[o]) {
-                            isCurrentEvaluationWorse = false;
-                            break;
-                        }
-                    }
-                    if (isCurrentEvaluationWorse) {
-                        continue;
-                    }
-                }
-                if (tableau.isIntegral()) {
-                    tableau.__isIntegral = true;
-                    solutionsFound++;
-                    if (iterations === 1) {
-                        tableau.branchAndCutIterations = iterations;
-                        return;
-                    }
-                    bestBranch = activeBranch;
-                    bestEvaluation = evaluation;
-                    for (let oCopy = 0; oCopy < tableau.optionalObjectives.length; oCopy++) {
-                        bestOptionalObjectivesEvaluations[oCopy] =
-                            tableau.optionalObjectives[oCopy].reducedCosts[0];
-                    }
-                    if ((_e = tableau.model) === null || _e === void 0 ? void 0 : _e.keep_solutions) {
-                        const nowSolution = tableau.model.tableau.getSolution();
-                        const store = nowSolution.generateSolutionSet();
-                        store.result = nowSolution.evaluation;
-                        if (!tableau.model.solutions) {
-                            tableau.model.solutions = [];
-                        }
-                        tableau.model.solutions.push(store);
-                    }
-                    // Switch to best-first after finding solutions
-                    if (nodeSelection === "hybrid" &&
-                        solutionsFound >= switchToBestFirstAfterSolutions) {
-                        useDepthFirst = false;
-                        while (depthFirstStack.length > 0) {
-                            branches.push(depthFirstStack.pop());
-                        }
-                    }
-                }
-                else {
-                    if (iterations === 1) {
-                        tableau.save();
-                    }
-                    const variable = selectBranchingVariable(tableau);
-                    if (!variable)
-                        continue;
-                    const varIndex = variable.index;
-                    const varValue = variable.value;
-                    // Create checkpoint for children (only if under limit)
-                    let checkpoint;
-                    if (useDepthFirst && checkpointCount < maxCheckpoints) {
-                        checkpoint = createCheckpoint(tableau);
-                        checkpointCount++;
-                    }
-                    const cutsHigh = [];
-                    const cutsLow = [];
-                    const nCuts = activeBranch.cuts.length;
-                    for (let c = 0; c < nCuts; c++) {
-                        const cut = activeBranch.cuts[c];
-                        if (cut.varIndex === varIndex) {
-                            if (cut.type === "min") {
-                                cutsLow.push(cut);
-                            }
-                            else {
-                                cutsHigh.push(cut);
-                            }
-                        }
-                        else {
-                            cutsHigh.push(cut);
-                            cutsLow.push(cut);
-                        }
-                    }
-                    const min = Math.ceil(varValue);
-                    const max = Math.floor(varValue);
-                    const cutHigh = createCut("min", varIndex, min);
-                    cutsHigh.push(cutHigh);
-                    const cutLow = createCut("max", varIndex, max);
-                    cutsLow.push(cutLow);
-                    const newDepth = activeBranch.depth + 1;
-                    if (useDepthFirst) {
-                        // Push with parent checkpoint for incremental restoration
-                        depthFirstStack.push(createBranch(evaluation, cutsLow, newDepth, checkpoint, cutLow));
-                        depthFirstStack.push(createBranch(evaluation, cutsHigh, newDepth, checkpoint, cutHigh));
-                    }
-                    else {
-                        // Best-first doesn't use checkpoints (would need too much memory)
-                        branches.push(createBranch(evaluation, cutsHigh, newDepth));
-                        branches.push(createBranch(evaluation, cutsLow, newDepth));
-                    }
-                }
-            }
-            if (bestBranch !== null) {
-                applyCuts(tableau, bestBranch.cuts);
-            }
-            tableau.branchAndCutIterations = iterations;
-        };
-        return { applyCuts, branchAndCut };
-    }
-
-    /**
-     * @file src/main.ts
-     * @description Core Solver class implementation
-     *
-     * Orchestrates the complete solving pipeline:
-     * - Model parsing and validation
-     * - Simplex algorithm for linear programming
-     * - Branch-and-cut for mixed-integer programming
-     * - Multi-objective optimization via Polyopt
-     * - External solver delegation (e.g., lp_solve)
-     */
-    /**
-     * Main solver class providing the public API for solving optimization problems.
-     */
-    class Solver {
-        constructor() {
-            // Expose constructors for programmatic model building
-            this.Model = Model;
-            this.Tableau = Tableau;
-            this.Constraint = Constraint;
-            this.Variable = Variable;
-            this.Numeral = Numeral;
-            this.Term = Term;
-            // External solver integrations
-            this.External = External;
-            this.ReformatLP = ReformatLP;
-            // Branch-and-cut service (default implementation)
-            this.branchAndCutService = createBranchAndCutService();
-            this.branchAndCut = (tableau) => this.branchAndCutService.branchAndCut(tableau);
-            // Reference to the last solved model (useful for debugging)
-            this.lastSolvedModel = null;
-        }
-        /**
-         * Select the appropriate branch-and-cut service based on model options.
-         *
-         * Enhanced strategies can be enabled via model.options:
-         * - nodeSelection: 'best-first' | 'depth-first' | 'hybrid'
-         * - branching: 'most-fractional' | 'pseudocost' | 'strong'
-         * - useIncremental: true to use incremental state management (experimental)
-         */
-        selectBranchAndCutService(model) {
-            var _a, _b, _c, _d;
-            const options = model.options;
-            const useEnhanced = (options === null || options === void 0 ? void 0 : options.nodeSelection) || (options === null || options === void 0 ? void 0 : options.branching);
-            const useIncremental = (options === null || options === void 0 ? void 0 : options.useIncremental) === true; // Must explicitly enable
-            if (useIncremental) {
-                return createIncrementalBranchAndCutService({
-                    nodeSelection: (_a = options === null || options === void 0 ? void 0 : options.nodeSelection) !== null && _a !== void 0 ? _a : "hybrid",
-                    branching: (_b = options === null || options === void 0 ? void 0 : options.branching) !== null && _b !== void 0 ? _b : "pseudocost",
-                });
-            }
-            if (useEnhanced) {
-                return createEnhancedBranchAndCutService({
-                    nodeSelection: (_c = options === null || options === void 0 ? void 0 : options.nodeSelection) !== null && _c !== void 0 ? _c : "hybrid",
-                    branching: (_d = options === null || options === void 0 ? void 0 : options.branching) !== null && _d !== void 0 ? _d : "pseudocost",
-                    useDiving: true,
-                });
-            }
-            return createBranchAndCutService();
-        }
-        /**
-         * Solve a linear or mixed-integer programming problem.
-         *
-         * @param model - Problem definition (JSON format or Model instance)
-         * @param precision - Tolerance for integer constraints (default: 1e-9)
-         * @param full - If true, return full Solution object; otherwise return simplified result
-         * @param validate - If true, run model through validation functions
-         * @returns Solution object or simplified result with variable values
-         */
-        Solve(model, precision, full, validate) {
-            // Run validation if requested
-            if (validate) {
-                for (const test in validation) {
-                    const validator = validation[test];
-                    if (typeof validator === "function") {
-                        model = validator(model);
-                    }
-                }
-            }
-            if (!model) {
-                throw new Error("Solver requires a model to operate on");
-            }
-            // Handle multi-objective optimization
-            if (typeof model.optimize === "object") {
-                if (Object.keys(model.optimize).length > 1) {
-                    return Polyopt(this, model);
-                }
-            }
-            // Handle external solver delegation
-            if (model.external) {
-                return this.solveWithExternalSolver(model);
-            }
-            // Solve with internal solver
-            let modelInstance;
-            if (!(model instanceof Model)) {
-                const branchAndCutService = this.selectBranchAndCutService(model);
-                modelInstance = new Model(precision, undefined, branchAndCutService).loadJson(model);
-            }
-            else {
-                modelInstance = model;
-            }
-            const solution = modelInstance.solve();
-            this.lastSolvedModel = modelInstance;
-            solution.solutionSet = solution.generateSolutionSet();
-            // Return full solution or simplified result
-            if (full) {
-                return solution;
-            }
-            return this.buildSimplifiedResult(solution);
-        }
-        /**
-         * Delegate solving to an external solver (e.g., lp_solve).
-         */
-        solveWithExternalSolver(model) {
-            var _a;
-            const solvers = Object.keys(External);
-            const solverList = JSON.stringify(solvers);
-            if (!((_a = model.external) === null || _a === void 0 ? void 0 : _a.solver)) {
-                throw new Error(`Model has 'external' object without solver attribute. Available: ${solverList}`);
-            }
-            const requestedSolver = model.external.solver;
-            if (!External[requestedSolver]) {
-                throw new Error(`Solver '${requestedSolver}' not supported. Available: ${solverList}`);
-            }
-            return External[requestedSolver].solve(model);
-        }
-        /**
-         * Build a simplified result object from a full solution.
-         */
-        buildSimplifiedResult(solution) {
-            const result = {
-                feasible: solution.feasible,
-                result: solution.evaluation,
-                bounded: solution.bounded,
-            };
-            if (solution._tableau.__isIntegral) {
-                result.isIntegral = true;
-            }
-            // Add non-zero variable values
-            for (const varId of Object.keys(solution.solutionSet)) {
-                const value = solution.solutionSet[varId];
-                if (value !== 0) {
-                    result[varId] = value;
-                }
-            }
-            return result;
-        }
-        /**
-         * Solve a multi-objective optimization problem.
-         *
-         * Returns a compromise solution using the mid-point formula between
-         * individually optimized objectives.
-         *
-         * @example
-         * const model = {
-         *     optimize: { profit: "max", risk: "min" },
-         *     constraints: { budget: { max: 1000 } },
-         *     variables: { ... }
-         * };
-         * const result = solver.MultiObjective(model);
-         */
-        MultiObjective(model) {
-            return Polyopt(this, model);
-        }
-    }
-    // Create singleton instance
-    const solver = new Solver();
-    // UMD module exports for various environments
-    if (typeof define === "function") {
-        // AMD (RequireJS)
-        define([], () => solver);
-    }
-    else if (typeof window === "object") {
-        // Browser global
-        window.solver = solver;
-    }
-    else if (typeof self === "object") {
-        // Web Worker
-        self.solver = solver;
-    }
-
-    /**
-     * @file src/solver.ts
-     * @description Main entry point for jsLPSolver library
-     *
-     * Re-exports the solver instance and all public types. This is the primary
-     * import target for library consumers.
-     *
-     * @example
-     * import solver from "javascript-lp-solver";
-     * const result = solver.Solve(model);
-     */
-
-    return solver;
-
-})();
-
-
-  return solver;
-  })());
+  const ELEVN_VER = '3.88';
   const PID = 'fpl-analyst-root';
   const prev = document.getElementById(PID);
   if (prev) { prev.remove(); return; }
@@ -4412,25 +62,23 @@ var solver = (function () {
 .scrim{position:fixed;inset:0;background:rgba(10,14,12,.55)}
 .panel{position:fixed;inset:2vh 0 2vh 0;margin:0 auto;width:min(1180px,calc(100vw - 16px));border-radius:14px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.35)}
 .top,form{display:flex;align-items:center}
-.top{flex-wrap:wrap;background:var(--card)}
+.top{flex-wrap:wrap}
 .brand{display:flex;margin-right:auto}
-.brand b{font-size:16px}
 .brand span,.kpi span{font-size:12px;color:var(--mut)}
 form{gap:8px}
 label{font-size:12px;text-transform:uppercase;letter-spacing:.06em}
 button,input{font:inherit;border-radius:8px}
-input{width:130px;padding:7px 10px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
+input{width:130px;padding:7px 10px;border:1px solid var(--line);color:var(--fg)}
 button{cursor:pointer;border:1px solid transparent;padding:7px 14px}
-.go{background:var(--acc);color:var(--card);font-weight:600}
+.go{background:var(--acc);font-weight:600}
 .x,label{color:var(--mut)}
 .x{background:0 0;font-size:26px;line-height:1;padding:4px 10px}
 a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 main,nav{display:flex}
-nav{flex-wrap:wrap;background:var(--card)}
+nav{flex-wrap:wrap}
 nav a,td,th{white-space:nowrap}
 nav a,section.s{border:1px solid var(--line)}
 nav a{text-decoration:none}
-nav a:hover{background:var(--neu)}
 main{overflow-x:hidden;overflow-y:auto;flex-direction:column;gap:16px;padding:16px 16px 24px}
 section.s{background:var(--card);background:rgba(18,29,49,.86);background:rgba(17,28,47,.78);border-radius:16px;padding:20px;backdrop-filter:blur(4px)}
 h2{font-size:16px;margin:0 0 4px}
@@ -4441,7 +89,7 @@ h2{font-size:16px;margin:0 0 4px}
 .kpi b,table{font-variant-numeric:tabular-nums}
 .kpi b{display:block;margin-top:2px}
 .plan{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px}
-.alt a,.cols3 li a,.plan li a{color:var(--fg)}
+.alt a,.plan li a{color:var(--fg)}
 .plan li{display:flex;gap:10px}
 .tag{flex:none;font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;padding:2px 8px;border-radius:999px;background:var(--acc2);color:var(--acc);margin-top:1px}
 .tw{overflow-x:auto}
@@ -4455,7 +103,7 @@ tr.bench td{opacity:.72}
 .pl small{margin-left:4px}
 .fx{display:inline-flex;gap:3px}
 .f,th{font-size:11px;font-weight:600}
-.f{display:inline-block;text-align:center;padding:2px 4px;border-radius:5px}
+.f{text-align:center;padding:2px 4px;border-radius:5px}
 .d1,.d2{background:var(--goodbg);color:var(--good)}
 .d3{background:var(--neu);color:var(--mut)}
 .d4{background:var(--warnbg);color:var(--warn)}
@@ -4468,13 +116,13 @@ tr.bench td{opacity:.72}
 .p-out,.p-sell{background:var(--badbg);color:var(--bad)}
 .news{font-size:12px;white-space:normal;max-width:220px}
 .root .cv .up,.root .kpi .up,.root .kpi span.up,.root .up,.root small.up{color:var(--good)}
-.news,.ppill b.dn,.root .cv .dn,.root .dn,.root .kpi .dn,.root .kpi span.dn,.root small.dn,.tile.alertt h3{color:var(--bad)}
+.news,.ppill b.dn,.root .cv .dn,.root .dn,.root .kpi .dn,.root .kpi span.dn,.root small.dn{color:var(--bad)}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
 .move{border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--bg);display:flex;flex-direction:column;gap:6px}
 .move .h{display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap}
 .gain{font-weight:700;color:var(--good)}
 .alt{font-size:13px;color:var(--mut)}
-.pitch{border:1px solid #2f9c5c;background:repeating-linear-gradient(180deg,#1f8a4d 0 64px,#1b7d45 64px 128px)}
+.pitch{background:repeating-linear-gradient(180deg,#1f8a4d 0 64px,#1b7d45 64px 128px)}
 .row{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
 .chip{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 10px;text-align:center;min-width:96px}
 .chip b{display:block;font-size:13px}
@@ -4501,7 +149,7 @@ svg text{fill:var(--mut);font-size:11px}
 .drawer,.dx{top:0;background:var(--card)}
 .drawer{position:absolute;right:0;bottom:0;width:min(560px,100%);border-left:1px solid var(--line);box-shadow:-12px 0 40px rgba(0,0,0,.25);overflow:auto;padding:18px;z-index:5}
 .dx{position:sticky;float:right}
-.cols3 ul,.links{display:flex;gap:8px}
+.links{display:flex;gap:8px}
 .links{flex-wrap:wrap}
 .links a{color:var(--acc);border:1px solid var(--line);border-radius:999px;padding:5px 12px;font-size:13px}
 .links a:hover,.try:hover{background:var(--acc2)}
@@ -4512,9 +160,6 @@ svg text{fill:var(--mut);font-size:11px}
 .kpi .was,.srcs span{font-size:12px;color:var(--mut)}
 .srcs span{padding:2px 8px;border-radius:999px;border:1px solid var(--line)}
 .srcs span.on{border-color:var(--acc);color:var(--acc)}
-.cols3{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
-.cols3 ul{list-style:none;margin:0;padding:0;flex-direction:column}
-.cols3 li{font-size:13px;line-height:1.4}
 .p-diff{background:#efe3fb}
 @media (prefers-color-scheme:dark){
   .p-diff{background:#33214a;color:#cfa9f5}
@@ -4522,9 +167,6 @@ svg text{fill:var(--mut);font-size:11px}
 .try{font:inherit;font-size:13px;background:0 0;border:1px solid var(--acc);color:var(--acc);border-radius:999px;padding:4px 12px;cursor:pointer}
 .kpi .was{display:block}
 .plgrid{display:grid;align-items:start}
-@media (max-width:860px){
-  .plgrid{grid-template-columns:1fr}
-}
 .plside{display:flex;flex-direction:column;gap:10px;min-width:0}
 .kpis.two{grid-template-columns:repeat(2,minmax(0,1fr))}
 .chip{position:relative}
@@ -4566,7 +208,6 @@ table.cmp td{white-space:normal}
 .cand small,.fxl small{color:var(--mut)}
 .cn{min-width:0}
 .cv{display:flex;flex-direction:column;align-items:flex-end;font-variant-numeric:tabular-nums}
-.hint2{margin:0;color:var(--mut);font-size:13px}
 .alerts{border:2px solid var(--bad);background:var(--badbg);border-radius:12px;padding:12px 14px;margin:0 0 14px;display:flex;flex-direction:column;gap:10px}
 .alerts.hot{animation:hot 1.2s ease-in-out 3}
 @media (prefers-reduced-motion:reduce){
@@ -4581,37 +222,28 @@ table.cmp td{white-space:normal}
 .acts{margin:2px 0 0;padding-left:18px;font-size:13px;gap:3px}
 .chip.okw{border-color:var(--good);box-shadow:0 0 0 2px var(--good) inset;cursor:pointer}
 .chip.dim{opacity:.45}
-.bslot>small,.ptitle{font-size:11px;color:var(--mut)}
+.ptitle{font-size:11px;color:var(--mut)}
 .ptitle{text-transform:uppercase;letter-spacing:.06em;text-align:center;margin-bottom:2px}
 .alerts.calm,.benchbox{background:var(--bg)}
-.bslot{display:flex;flex-direction:column;align-items:center;gap:3px}
-.bslot>small{font-weight:700}
 .btnrow2{display:flex;gap:8px;flex-wrap:wrap}
 .alerts.calm{border-color:var(--line)}
 .known{font-size:13px;color:var(--mut)}
-.chipbar{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:12px}
-.chipbtn{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 12px;color:var(--fg)}
-.chipbtn b{font-size:14px}
-.chipbtn small,.qbtn small{font-size:12px;color:var(--mut)}
-.chipbtn:hover{border-color:var(--acc)}
-.chipbtn.on{background:var(--acc);color:var(--card)}
-.chipbtn.on small{color:var(--card);opacity:.9}
+.qbtn small{color:var(--mut)}
 .chipnote{border:1px solid var(--acc);background:var(--acc2);border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px;line-height:1.6}
 .qbtn,.quick{display:flex;flex-direction:column}
 .quick{gap:8px}
 .qbtn{align-items:flex-start;text-align:left;border-radius:8px;padding:5px 10px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
 .qbtn small{font-size:11px}
-.chipbtn.on,.qbtn.tg,nav a.on{border-color:var(--acc)}
+.qbtn.tg,nav a.on{border-color:var(--acc)}
 .qbtn.tg{background:var(--acc2)}
 .qbtn.df{background:#efe3fb}
 @media (prefers-color-scheme:dark){
   .qbtn.df{background:#33214a;border-color:#7d55a8}
 }
-.panel{background:radial-gradient(900px 500px at 85% -10%,#12374a 0%,transparent 60%),radial-gradient(700px 500px at -10% 110%,#10323a 0%,transparent 55%),var(--bg)}
 .top,nav{background:rgba(13,22,38,.92)}
 .go{color:#05261c}
 nav a.on{background:var(--acc)}
-.hero{justify-content:space-between;background:linear-gradient(135deg,#16314a,#121d31)}
+.hero{justify-content:space-between}
 .hero h2{font-size:20px}
 .herok small{display:block}
 .herok b{font-size:20px}
@@ -4634,23 +266,12 @@ button.tile{cursor:pointer}
 .tile .open{position:absolute;right:16px;bottom:12px;color:var(--acc);font-weight:600}
 .tile .tl{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:13px}
 .tile .tl li{gap:8px}
-.tile.alertt{min-height:0;border-color:var(--bad);background:var(--badbg)}
 .tile.newst{padding-bottom:16px}
 .th{display:flex;justify-content:space-between;align-items:center;width:100%}
 .slider{position:relative;width:100%;height:118px;overflow:hidden}
-.newsbig .slider{height:140px;border:1px solid var(--line);border-radius:12px;background:linear-gradient(135deg,#1a2a45,#121d31);margin-bottom:12px}
-.newsbig .slide{padding:14px 34px 14px 16px}
-.strack{height:100%;transition:transform .55s ease}
-@media (prefers-reduced-motion:reduce){
-  .strack{transition:none}
-}
 .slide{height:100%;display:flex;flex-direction:column;justify-content:center;gap:6px;padding-right:26px}
 .slide .pill{margin-left:4px}
-.stitle{color:var(--fg);font-size:16px;font-weight:600;line-height:1.3;text-decoration:none;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.stitle:hover,.tick tbody tr:hover td.pl{color:var(--acc)}
-.sdots{position:absolute;right:6px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:5px}
-.sdots button{width:8px;height:8px;padding:0;border-radius:50%;border:0;background:var(--line)}
-.sdots button.on{background:var(--acc);height:16px;border-radius:4px}
+.tick tbody tr:hover td.pl{color:var(--acc)}
 .gwpill,.kpis.six .kpi{background:var(--card)}
 .kpis.six .kpi b,.pi b{display:block;white-space:nowrap}
 .kpis.six .kpi b{font-size:14.5px;line-height:1.35}
@@ -4660,7 +281,7 @@ button.tile{cursor:pointer}
 .arm{position:absolute;top:-8px;left:50%;transform:translateX(-50%);font-style:normal;font-size:11px;font-weight:700;min-width:20px;height:20px;line-height:20px;text-align:center;border-radius:10px;background:#31486c;color:#fff;padding:0 4px}
 .arm.c{background:var(--acc);color:#05261c}
 .pitch .ptitle{color:#eafff3}
-.benchbox{background:var(--card);border-style:solid}
+.benchbox{border-style:solid}
 .ptabs{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:4px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
 .ptab{padding:8px 4px;border-radius:9px;background:0 0;color:var(--mut);font-weight:600;font-size:13px}
 .pf.on,.ptab.on{background:var(--acc2);color:var(--acc)}
@@ -4692,12 +313,11 @@ button.tile{cursor:pointer}
 .ph .kit{width:56px;height:49px;margin-right:40px}
 .who{gap:8px;align-items:center;min-width:0}
 .who .kit{width:28px;height:25px}
-.sp{border:1px solid var(--line);color:var(--mut);display:inline-block}
 .sp.one{border-color:var(--warn);color:var(--warn)}
-.gwb{padding:0;border:1px solid var(--acc);background:var(--acc2);font-size:20px;font-weight:700}
+.gwb{padding:0;border:1px solid var(--acc);font-size:20px;font-weight:700}
 .gwb:disabled{opacity:.3;cursor:default;border-color:var(--line);color:var(--mut);background:0 0}
 .gwb:not(:disabled):hover{background:var(--acc);color:#05261c}
-.gwt{text-align:center;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.gwt{text-align:center;border:1px solid var(--line);border-radius:10px}
 .gwt b,.sph img{display:block}
 .gwt small{color:var(--mut);font-size:12px}
 .tline{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;margin-bottom:6px}
@@ -4710,11 +330,10 @@ button.tile{cursor:pointer}
 .tl1.on{background:var(--acc2);border-color:var(--acc);box-shadow:0 0 0 1px var(--acc) inset}
 .saved,.tick th{text-align:center}
 .saved{margin:0 0 12px}
-.lnk{background:0 0;border:0;padding:0;color:var(--acc);text-decoration:underline;font-size:inherit}
+.lnk{background:0 0;border:0;padding:0;color:var(--acc);text-decoration:underline}
 .bar{transform-box:fill-box;transform-origin:bottom}
 .hit{cursor:pointer}
 .hit.on,.hit:hover{fill:rgba(69,208,143,.14)}
-#season-detail{margin-top:14px}
 @media (prefers-reduced-motion:no-preference){
   @keyframes fadeUp{0%{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
   @keyframes grow{0%{transform:scaleY(0)}to{transform:scaleY(1)}}
@@ -4724,12 +343,12 @@ button.tile{cursor:pointer}
   button.tile:hover{transform:translateY(-3px);box-shadow:0 10px 24px rgba(0,0,0,.35),0 0 0 1px var(--acc) inset}
   .hero{background-image:linear-gradient(110deg,transparent 30%,rgba(69,208,143,.1) 50%,transparent 70%),linear-gradient(135deg,#16314a,#121d31);background-size:200% 100%,auto;animation:sheen 6s linear infinite}
   .bar{animation:grow .55s ease both}
-  .ptbody>.chipbar,.ptbody>.stack>*{animation:fadeUp .3s ease both}
+  .ptbody>.stack>*{animation:fadeUp .3s ease both}
   .ptbody>.stack>:nth-child(2){animation-delay:.05s}
   .ptbody>.stack>:nth-child(3){animation-delay:.1s}
   .ptbody>.stack>:nth-child(4){animation-delay:.15s}
   .kpi b{transition:color .2s}
-  .chipbtn,.go,.gwb,.ptab,.tl1,.try,nav a{transition:background .15s,color .15s,border-color .15s,transform .12s}
+  .go,.gwb,.ptab,.tl1,.try,nav a{transition:background .15s,color .15s,border-color .15s,transform .12s}
   .go:active,.gwb:active,.try:active{transform:scale(.96)}
   .drawer:not([hidden]){animation:slideIn .25s ease both}
   @keyframes slideIn{0%{transform:translateX(40px);opacity:0}to{transform:none;opacity:1}}
@@ -4778,11 +397,9 @@ button.tile{cursor:pointer}
 .sph{flex:0 0 132px;height:100px;border-radius:10px;overflow:hidden;background:linear-gradient(135deg,#25406b,#16243c);display:grid;place-items:center}
 .sph img{width:100%;height:100%;object-fit:cover}
 .noimg{font-weight:700;font-size:13px;color:var(--mut);letter-spacing:.04em;text-transform:uppercase}
-.cols3 li.nli img,.noimg.sm{width:56px;height:40px;flex:0 0 56px;border-radius:7px}
+.noimg.sm{width:56px;height:40px;flex:0 0 56px;border-radius:7px}
 .noimg.sm{background:linear-gradient(135deg,#25406b,#16243c)}
 .stx{display:flex;flex-direction:column;gap:6px;min-width:0}
-.cols3 li.nli{display:flex;gap:10px;align-items:flex-start}
-.cols3 li.nli img{object-fit:cover;background:#16243c}
 @media (max-width:560px){
   .sph{flex-basis:84px;height:72px}
 }
@@ -4810,9 +427,8 @@ button.tile{cursor:pointer}
 .crw.ok .smini,img.gone{display:none}
 .crw.big{width:58%;height:70%}
 .crw.big .smini{width:70%;height:70%}
-.sp{margin-left:4px;background:#f6c343;line-height:1;vertical-align:1px}
+.sp{margin-left:4px;line-height:1;vertical-align:1px}
 .plan li{align-items:center}
-.cta{background:var(--acc2)}
 .arow:hover .cta{background:var(--acc);color:#04221a}
 .mv{display:inline-flex;align-items:center;gap:5px;margin-right:8px}
 .mv i{font-size:11px;letter-spacing:.04em;padding:2px 6px;border-radius:5px}
@@ -4822,16 +438,12 @@ button.tile{cursor:pointer}
 .t-chip .tag,.t-diff .tag{background:#2c1f47;color:#c49bff}
 .t-injuries .tag,.t-news .tag,.t-prices .tag{background:#3a2a12;color:var(--warn)}
 .arow,.arows{width:100%}
-.arow{background:rgba(8,14,26,.55);color:var(--fg);font:inherit;text-align:left;cursor:pointer;transition:border-color .15s,background .15s}
-.arow:hover{border-color:var(--acc);background:rgba(20,60,52,.35)}
-.arow .atx{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.arow{color:var(--fg);font:inherit;text-align:left;cursor:pointer}
+.arow:hover{background:rgba(20,60,52,.35)}
+.arow .atx{text-overflow:ellipsis}
 .arow .cta{padding:4px 10px;font-size:12px}
 .slg i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
 .slg i.dash{width:16px;height:0;border-top:2px dashed var(--warn);border-radius:0;vertical-align:3px}
-@media (max-width:560px){
-  .sstat{grid-template-columns:1fr 1fr}
-}
-.schart .rk{fill:#6f7f99}
 .schart .lbl{font-size:12px;font-weight:700}
 .gwnav{justify-content:flex-start;flex-wrap:wrap}
 .gwb{width:34px;height:34px;display:grid;place-items:center;border-radius:9px;border-color:var(--line);background:var(--bg);color:var(--fg)}
@@ -4873,7 +485,7 @@ button.tile{cursor:pointer}
 .nfempty{padding:18px;text-align:center;border:1px dashed var(--line);border-radius:12px}
 .ngrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
 .ncard,.srcd{border:1px solid var(--line)}
-.ncard{display:flex;flex-direction:column;overflow:hidden;background:rgba(8,14,26,.55);color:var(--fg);text-decoration:none;transition:border-color .15s,transform .15s}
+.ncard{display:flex;flex-direction:column;overflow:hidden;color:var(--fg);text-decoration:none;transition:border-color .15s,transform .15s}
 .ncard:hover{border-color:var(--acc);transform:translateY(-2px)}
 .ncard[hidden],.plan3 .gwnav .note.saved{display:none}
 .ncard .nph{height:120px}
@@ -4906,9 +518,7 @@ tr.me td{background:rgba(69,208,143,.08)}
 @media (max-width:640px){.eol li{grid-template-columns:minmax(0,1fr) auto 46px;font-size:12px;gap:6px}.eol li>span:nth-child(2){font-size:11px;color:var(--mut)}}
 .eo,.seg button{font-size:12px;color:var(--mut)}
 .rotctl{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:14px}
-.seg{display:flex;background:var(--bg)}
 .seg button{font:inherit;font-size:13px;font-weight:600;border:0;background:0 0;padding:7px 14px;border-radius:9px;cursor:pointer;transition:background calc(.2s*var(--m)),color calc(.2s*var(--m))}
-.seg button.on{background:var(--acc2);color:var(--acc);box-shadow:0 0 0 1px var(--acc) inset}
 .rotgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:10px}
 .rot.own{border-color:rgba(69,208,143,.45)}
 .rot .rh{gap:8px}
@@ -4972,26 +582,21 @@ tr.me td{background:rgba(69,208,143,.08)}
   #planner .plgrid{grid-template-columns:1fr;gap:12px}
   #planner .splitter{display:none}
 }
-#planner .pitch{justify-content:space-evenly;min-height:calc(var(--ps,1)*520px)}
+#planner .pitch{justify-content:space-evenly}
 #planner .pitch .chip.pc{zoom:var(--ps,1)}
 #planner .benchbox .chip.pc{zoom:var(--pb,.88)}
 #planner .pitch .row{gap:6px 4px}
 #planner .benchbox .row,#planner .pitch .row{justify-content:space-evenly}
-.pzoom{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--mut)}
-.pzoom input[type=range]{width:96px;padding:0;border:0;background:0 0;accent-color:var(--acc);height:18px;cursor:pointer}
-.pzoom output{min-width:38px;text-align:right;font-variant-numeric:tabular-nums;color:var(--fg);font-weight:600}
-.pzoom .try.on{background:var(--acc2)}
-.root{font:14px/1.5 Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 .wm,h2,h3{font-family:var(--fd);letter-spacing:.2px}
 section.s h2{font-size:26px;font-weight:700;margin:0 0 4px}
 .h3{font-family:Inter,system-ui,sans-serif}
-.panel{background:var(--bg);isolation:isolate}
+.panel{isolation:isolate}
 .panel>.subnav,.panel>.top,.panel>main,.panel>nav{position:relative;z-index:1}
 .panel>.drawer,.panel>.toasts{z-index:6}
 .top{background:rgba(11,18,32,.72);backdrop-filter:blur(10px);border-bottom:1px solid var(--line);padding:10px 16px;gap:10px 14px}
 .brand{flex-direction:row;align-items:center;gap:10px}
 .brand>div,.herok div{display:flex;flex-direction:column}
-.brand b{font:700 20px var(--fd);letter-spacing:.3px}
+.brand b{font:700 20px var(--fd)}
 @media (min-width:701px){
   .top{padding:8px 16px}
   .brand #sub{font-size:12px;color:var(--t3);max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -5026,8 +631,7 @@ nav a.on{color:#04221a;font-weight:700}
 #planner .pitch{min-height:calc(var(--ps,1)*490px)}
 .plan3 .benchbox{margin-top:6px;padding:4px 6px 8px;position:relative}
 .plan3 .benchbox .ptitle{position:absolute;left:12px;top:8px;margin:0}
-.plan3 .pltools{position:absolute;top:2px;right:0;margin:0;z-index:2;justify-content:flex-end}
-.plan3 .pzoom>span:first-child{display:none}
+.plan3 .pltools{top:2px;right:0;z-index:2}
 .plan3 .plgrid{margin-top:0}
 .plan3 .warns{display:flex;flex-wrap:wrap;gap:4px 14px;list-style:none;padding:0}
 @media (max-width:1120px){
@@ -5060,7 +664,6 @@ section.s.home{background:0 0;border:0;padding:0;backdrop-filter:none;display:fl
 .herok span{font-size:12px;font-weight:600}
 .livestrip,.lsx{display:flex;align-items:center}
 .livestrip{gap:10px;width:100%;text-align:left;font:inherit;color:var(--fg);padding:10px 14px;border-radius:12px;border:1px solid rgba(69,208,143,.35);background:rgba(16,56,42,.55);cursor:pointer}
-.livestrip .dotl{width:9px;height:9px;border-radius:50%;background:var(--acc);flex:none;animation:pulse calc(1.4s*var(--m)) infinite}
 .lsx{gap:6px 14px;flex-wrap:wrap}
 .lsx b{color:var(--acc)}
 .lsx span:last-child{color:var(--mut)}
@@ -5107,7 +710,7 @@ details.more .arows{margin-top:6px}
 .jsp .sp{margin:0}
 .jname,.jval{width:100%;text-align:center;white-space:nowrap}
 .jname{padding:3px 4px;background:#0d141f;color:#fff;font:600 13px/1.25 Inter,sans-serif;overflow:hidden;text-overflow:ellipsis;border-radius:6px 6px 0 0}
-.pph.fl{position:relative;overflow:hidden;isolation:isolate;background:#0b1220;border-color:rgba(255,255,255,.14)}
+.pph.fl{position:relative;overflow:hidden;isolation:isolate;background:#0b1220}
 .pph.fl{box-shadow:0 0 28px -6px rgba(255,255,255,.22),0 10px 30px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.22)!important;border-color:rgba(255,255,255,.2)!important}
 .pph.fl::before{content:none}
 .pph .pflag{position:absolute;top:0;bottom:0;z-index:-2;pointer-events:none;filter:saturate(1.15);background-repeat:no-repeat}
@@ -5123,7 +726,6 @@ details.more .arows{margin-top:6px}
 .jval b{font:700 16px var(--fd)}
 .hs,.jsub{display:flex}
 .jsub{width:100%;justify-content:center;gap:2px;background:#1d2738;border-radius:0 0 6px 6px;padding:0 0 3px;font-size:11px;color:#c7d3e6}
-.jsub.hstrip{background:0 0;padding:2px 0 0;gap:2px}
 .hs{flex:1;max-width:29px;flex-direction:column;border-radius:4px;overflow:hidden;background:rgba(8,14,26,.75)}
 .hs b{font:700 11px/14px var(--fd);color:#e8eef7;letter-spacing:.2px}
 .hb,.ppill b i{font-style:normal}
@@ -5143,7 +745,7 @@ details.more .arows{margin-top:6px}
 .legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin:8px 0 0;font-size:12px;color:var(--mut);align-items:center}
 .legend .hb{display:inline-block;width:18px;border-radius:3px}
 .pitch,.pitch .row{justify-content:space-evenly}
-.pitch{position:relative;border-radius:16px;border:1px solid rgba(80,190,120,.35);padding:14px 6px;gap:6px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3Cg fill='none' stroke='white' stroke-opacity='.22' stroke-width='.45'%3E%3Crect x='1.5' y='1.5' width='97' height='97' rx='1'/%3E%3Crect x='27' y='1.5' width='46' height='15'/%3E%3Crect x='39' y='1.5' width='22' height='6'/%3E%3Cpath d='M40 16.5q10 7 20 0'/%3E%3Cpath d='M1.5 98.5h97'/%3E%3Cpath d='M36 98.5q14-20 28 0'/%3E%3C/g%3E%3C/svg%3E"),repeating-linear-gradient(180deg,#1c7d47 0 11.1%,#18703f 11.1% 22.2%);background-size:100% 100%,auto;box-shadow:inset 0 0 80px rgba(0,0,0,.35)}
+.pitch{border-radius:16px;border:1px solid rgba(80,190,120,.35);padding:14px 6px;gap:6px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3Cg fill='none' stroke='white' stroke-opacity='.22' stroke-width='.45'%3E%3Crect x='1.5' y='1.5' width='97' height='97' rx='1'/%3E%3Crect x='27' y='1.5' width='46' height='15'/%3E%3Crect x='39' y='1.5' width='22' height='6'/%3E%3Cpath d='M40 16.5q10 7 20 0'/%3E%3Cpath d='M1.5 98.5h97'/%3E%3Cpath d='M36 98.5q14-20 28 0'/%3E%3C/g%3E%3C/svg%3E"),repeating-linear-gradient(180deg,#1c7d47 0 11.1%,#18703f 11.1% 22.2%);background-size:100% 100%,auto;box-shadow:inset 0 0 80px rgba(0,0,0,.35)}
 .pitch .row{display:flex;gap:4px;align-items:flex-start}
 .pitch,.ppill,.ppills{display:flex;flex-direction:column}
 .ppills{position:absolute;top:10px;gap:6px;z-index:2}
@@ -5194,7 +796,6 @@ details.more .arows{margin-top:6px}
 .chip.pc.qsel{outline:2px solid var(--acc);outline-offset:3px;border-radius:10px}
 @keyframes qaPop{from{opacity:0;transform:translate(var(--dx,0),var(--dy,0)) scale(.25)}to{opacity:1;transform:none}}
 @keyframes qaFade{from{opacity:0}to{opacity:1}}
-
 .sheetscrim{background:rgba(4,8,16,.55);backdrop-filter:blur(2px);animation:fadeIn calc(.2s*var(--m)) ease both}
 .sheetbody{position:relative;width:min(560px,100%);max-height:85%;overflow:auto;background:var(--overlay);border:1px solid rgba(255,255,255,.1);border-radius:20px 20px 0 0;padding:8px 18px 20px;box-shadow:0-20px 50px rgba(0,0,0,.45);animation:sheetUp calc(.32s*var(--m)) var(--ease) both}
 .sheet.closing .sheetbody{animation:sheetDown .18s ease both}
@@ -5207,7 +808,6 @@ details.more .arows{margin-top:6px}
 .shh small{color:var(--mut);font-size:13px}
 .shk{width:88px;flex:none;display:flex;flex-direction:column;align-items:center}
 .bg-plain .bgfx>i,.shk .jname{display:none}
-.shfx{margin-top:4px}
 .sgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .shh2{display:flex;align-items:center;gap:12px;margin:2px 0 10px}
 .shk2{position:relative;width:58px;height:58px;flex:none}
@@ -5258,7 +858,7 @@ b.kn .picon{margin:0}
 #updb{position:relative}#updb .upddot{position:absolute;top:3px;right:3px;width:8px;height:8px;border-radius:50%;background:#45d08f;box-shadow:0 0 0 2px var(--bg,#0b1220)}#updb .upddot[hidden]{display:none}#updb.spin svg{animation:updspin 1s linear infinite}@keyframes updspin{to{transform:rotate(360deg)}}
 .updbar ol{margin:4px 0 0;padding-left:18px}.updbar button.updrel{background:var(--acc);color:#0b1220;font-weight:700;border:0}
 .mdl{display:grid;gap:6px;margin-top:6px}.mdl div{border:1px solid var(--line);border-radius:10px;padding:7px 10px;font-size:13px;line-height:1.45}.mdl b{display:block;font-size:13px}.mdl .l3{border-style:dashed;opacity:.9}
-.lens{display:block;margin-top:6px;font-size:13px;color:var(--mut)}.lens b{color:inherit}
+.lens{display:block;font-size:13px;color:var(--mut)}.lens b{color:inherit}
 .updbar b{color:var(--acc)}
 .updbar .updtxt{flex:1 1 220px;min-width:0}
 .updbar a.updget{background:var(--acc);color:#0b1220;font-weight:700;padding:6px 14px;border-radius:8px;text-decoration:none;white-space:nowrap}
@@ -5358,7 +958,7 @@ b.kn .picon{margin:0}
 .mwdh{font-size:13px;font-weight:700;margin:0 auto 6px;padding:5px 14px;text-align:center;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);border-bottom:1px solid var(--line);width:fit-content}
 .mwr{display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:12px 4px;border-radius:10px}
 .mwr.my{background:linear-gradient(90deg,transparent,rgba(69,208,143,.05),transparent)}
-.mws{text-align:center;font-size:11px;line-height:1}
+.mws{text-align:center;line-height:1}
 .mwyou{font-size:12px;color:var(--acc);margin-top:2px}
 .mwyou b{color:var(--fg)}
 .mwmy{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:4px;margin-top:2px}
@@ -5414,7 +1014,7 @@ a.mwp{color:inherit;text-decoration:none}a.mxpn{color:inherit;text-decoration:no
 .mwr:hover{background:rgba(255,255,255,.025)}
 .mws{font-size:12px;font-weight:700;color:var(--mut);letter-spacing:.04em}
 .mwlive{color:var(--bad);display:inline-flex;gap:5px}
-.mwlive::before,.mwx i{width:7px;height:7px;border-radius:50%}
+.mwlive::before{width:7px;height:7px;border-radius:50%}
 .mwlive::before{content:"";background:var(--bad);animation:mwp 1.4s ease-in-out infinite}
 .mwlive,.mwm,.mwt{align-items:center}
 .mwm{display:grid;grid-template-columns:minmax(0,1fr) 96px minmax(0,1fr);column-gap:14px}
@@ -5427,13 +1027,11 @@ a.mwp{color:inherit;text-decoration:none}a.mxpn{color:inherit;text-decoration:no
 .mwr.on .mwsc{color:var(--good);box-shadow:0 0 0 1px var(--good) inset}
 .mwev{display:grid;grid-template-columns:minmax(0,1fr) 96px minmax(0,1fr);column-gap:14px;margin-top:8px;font-size:13px;color:var(--mut);line-height:1.45}
 .mwev .r{text-align:right}
-.mwx{justify-self:end;font-size:11px;font-weight:700;color:var(--acc);white-space:nowrap}
-.mwx i{display:inline-block;background:var(--acc);margin-right:5px}
 .mwnone{text-align:center;color:var(--mut);padding:18px 0}
 @media (max-width:640px){
   #s-live .lpanel{padding:16px 12px}
   .mwr{grid-template-columns:42px minmax(0,1fr)}
-  .mwx{display:none}
+  
   .mwt{font-size:13px;gap:8px}
   .mwt .crw{width:24px;height:24px}
   .mwev,.mwm{grid-template-columns:minmax(0,1fr) 62px minmax(0,1fr);column-gap:8px}
@@ -5452,50 +1050,37 @@ a.mwp{color:inherit;text-decoration:none}a.mxpn{color:inherit;text-decoration:no
 #planner.ci-noprice .jname{border-radius:6px}
 #planner.ci-nofx .jsub{display:none}
 #planner.ci-nofx .jval{border-radius:0 0 6px 6px}
-#planner.ci-nobadge .jsp,#planner.ci-nocode .jcode,#planner.ci-nostar .jstar,.infobar[hidden],.who>svg.kit{display:none}
+#planner.ci-nobadge .jsp,#planner.ci-nocode .jcode,#planner.ci-nostar .jstar,.who>svg.kit{display:none}
 #planner[data-fx="1"] .hs:nth-child(n+2),#planner[data-fx="2"] .hs:nth-child(n+3){display:none}
 #planner.ci-nofx .pitch{min-height:calc(var(--ps,1)*500px)}
 #planner.ci-nofx.ci-noprice .pitch{min-height:calc(var(--ps,1)*440px)}
-.infobar,.iprev{align-items:center}
-.infobar{display:flex;gap:18px;flex-wrap:wrap;margin:0 0 12px;padding:12px 16px;border:1px solid var(--line);border-radius:14px;background:var(--raised)}
-.iprev{gap:4px;padding:10px 12px 6px;border-radius:12px;background:rgba(40,120,84,.28);pointer-events:none;flex:none}
-.iprev .chip.pc,.iprev .chip.pc:hover,.iprev .pitch .chip.pc{transform:none;animation:none}
-.iprev small{font-size:11px;color:var(--mut);text-transform:none;letter-spacing:0}
-#s-home .herok>div,.ictl,.iprev{display:flex;flex-direction:column}
-.ictl{gap:10px;flex:1;min-width:240px}
-#s-home .hero,.ig,.irow{display:flex;flex-wrap:wrap}
+#s-home .herok>div{display:flex;flex-direction:column}
+#s-home .hero,.ig{display:flex;flex-wrap:wrap}
 .ig{align-items:center;gap:6px 12px}
 .ig>span{font-size:13px;min-width:132px;font-weight:500}
-#s-home .hero,.irow{gap:6px}
-.ig>span,.ipill{color:var(--mut);text-transform:none;letter-spacing:0}
-.ipill{padding:5px 13px;border-radius:999px;border:1px solid var(--line);background:0 0;font-size:13px;font-weight:600;cursor:pointer;transition:background .15s,color .15s,border-color .15s}
-.ipill:hover{color:var(--fg);border-color:rgba(255,255,255,.24)}
-.ipill.on{background:var(--acc2);border-color:var(--acc);color:var(--acc)}
-.cdpill,.ix{border-radius:999px;font-size:13px}
+.ig>span{color:var(--mut);text-transform:none;letter-spacing:0}
+.ix{border-radius:999px;font-size:13px}
 .ix{align-self:flex-start;padding:5px 14px;border:1px solid var(--line);background:0 0;color:var(--mut);text-transform:none;cursor:pointer}
 .ix:hover{color:var(--fg)}
-#s-home .hero{align-items:center;gap:24px 32px;padding:22px 26px}
+#s-home .hero{align-items:center}
 #s-home .hero .hl{flex:1 1 250px;min-width:0}
-#s-home .hero .hl h2{margin:2px 0 8px}
 #s-home .hero.fl{position:relative;overflow:hidden;isolation:isolate}
 #s-home .hero.fl::before{content:"";position:absolute;z-index:-1;pointer-events:none;left:0;top:0;width:min(62%,300px);height:min(100%,140px);opacity:.55;border-top-left-radius:inherit;
   background:linear-gradient(90deg,rgba(0,0,0,.18),rgba(255,255,255,.28) 12%,rgba(0,0,0,.05) 24%,rgba(0,0,0,.42) 38%,rgba(255,255,255,.2) 52%,rgba(0,0,0,.08) 64%,rgba(0,0,0,.4) 78%,rgba(255,255,255,.12) 90%,rgba(0,0,0,.2)),var(--flagb) center/cover no-repeat;
   -webkit-mask-image:linear-gradient(90deg,#000 40%,transparent),linear-gradient(180deg,#000 55%,transparent);-webkit-mask-composite:source-in;mask-image:linear-gradient(90deg,#000 40%,transparent),linear-gradient(180deg,#000 55%,transparent);mask-composite:intersect}
 #s-home .hero.fl .hl{text-shadow:0 1px 3px rgba(0,0,0,.95),0 0 1px rgba(0,0,0,.9)}
 @media (max-width:640px){#s-home .hero.fl::before{height:96px;width:min(70%,260px)}}
-.cdt,.cdpill{font-variant-numeric:tabular-nums}.cdt .cs{font-style:normal}
+.cdt{font-variant-numeric:tabular-nums}.cdt .cs{font-style:normal}
 @media (max-width:400px){.cdt .cs{display:none}}
-.cdpill{display:inline-block;margin-left:10px;padding:2px 11px;background:rgba(69,208,143,.14);color:var(--acc);font-weight:700;white-space:nowrap}
-.cdpill.dn{background:var(--badbg);color:var(--bad)}
 #s-home .deadline-head{min-width:145px;align-self:center;padding:8px 0}
 #s-home .deadline-head .eyebrow{font-size:13px;line-height:1.25}
 #s-home .herok{margin:0 0 0 auto;display:grid;grid-template-columns:repeat(5,auto);align-items:stretch}
-#s-home .herok>div{padding:2px 22px;border-left:1px solid var(--line);gap:4px;min-width:112px}
+#s-home .herok>div{border-left:1px solid var(--line)}
 #s-home .herok>div:first-child{border-left:0;padding-left:0}
 #s-home .herok>div:last-child{padding-right:0}
-#s-home .herok small{font-size:12px;letter-spacing:.07em;text-transform:uppercase;color:var(--mut);font-weight:600}
-#s-home .herok b{font-size:26px;line-height:1.1;font-weight:700;font-variant-numeric:tabular-nums}
-#s-home .herok .hs2{font-size:13px;line-height:1.35;color:var(--mut);font-weight:500}
+#s-home .herok small{letter-spacing:.07em;text-transform:uppercase;color:var(--mut);font-weight:600}
+#s-home .herok b{line-height:1.1;font-weight:700;font-variant-numeric:tabular-nums}
+#s-home .herok .hs2{line-height:1.35;color:var(--mut);font-weight:500}
 #s-home .herok .hs2.up,.ppill .pd.up{color:var(--good)}
 #s-home .herok .hs2.dn,.ppill .pd.dn{color:var(--bad)}
 @media (max-width:1180px){
@@ -5545,15 +1130,7 @@ a.pn[data-pi] .picon{margin:0;vertical-align:0}
 .ptabs.three{grid-template-columns:repeat(3,1fr)}
 .ptbody .dotab{display:flex;flex-direction:column;gap:8px}
 .arow.feat,.dotab .arow.feat{border-color:rgba(69,208,143,.55);background:linear-gradient(90deg,rgba(69,208,143,.16),rgba(11,18,32,.55) 70%);box-shadow:0 0 0 1px rgba(69,208,143,.18) inset}.arow.feat .atx{font-size:15px}.ptbody .dotab .arow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;padding:10px;border:1px solid var(--line);border-radius:12px}
-.aprow,.aptl li{gap:10px;align-items:center}
-.aprow{display:flex;flex-wrap:wrap;margin:8px 0}
 .apk{margin:10px 0}
-.apm,.aptl{display:flex;flex-direction:column}
-.aptl{list-style:none;margin:6px 0;padding:0;gap:6px}
-.aptl li{display:grid;grid-template-columns:78px minmax(0,1fr) 54px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:rgba(11,18,32,.55)}
-.apg b{display:block;font:700 16px var(--fd)}
-.apg small{color:var(--mut);font-size:11px}
-.apm{gap:4px;font-size:13px;min-width:0}
 .app,.rt em{text-align:right;font:700 20px var(--fd)}
 .app small{display:block;font:600 11px Inter,sans-serif}
 .rt,.rtg{display:grid}
@@ -5597,7 +1174,6 @@ a.pn[data-pi] .picon{margin:0;vertical-align:0}
 .who .kitw{width:24px;height:30px}.who .kitw>svg{width:24px;height:22px}
 .kitw.big{width:64px;height:80px}.kitw.big>svg{width:56px;height:49px}
 .ph .kitw.big{margin-right:40px}
-.kitw.huge{width:120px;height:150px}.kitw.huge>svg{width:96px;height:84px}
 .kitw.jk{width:70px;height:64px}.kitw.jk>svg{width:64px;height:58px}
 .jsh.real .jcode{display:none}
 /* planner: tools never float over the week navigation; formation sits on the pitch */
@@ -5619,7 +1195,7 @@ a.pn[data-pi] .picon{margin:0;vertical-align:0}
 #s-home .livestrip{padding:6px 12px;font-size:12px}
 #s-home .viewing{font-size:12px}
 .hgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:minmax(260px,auto);gap:10px}
-.hc{padding:12px;border-radius:12px;font-size:12px;line-height:1.45;min-width:0;display:flex;flex-direction:column;overflow:hidden}
+.hc{padding:12px;border-radius:12px;min-width:0;display:flex;flex-direction:column;overflow:hidden}
 .hc>*{flex:none}
 .hc .th{margin-bottom:8px;flex-wrap:nowrap}
 .hc .th h3,.hc h3{font:700 16px var(--fd);margin:0;text-transform:none;letter-spacing:.2px;color:var(--fg)}
@@ -5689,10 +1265,10 @@ a.pn[data-pi] .picon{margin:0;vertical-align:0}
 .hlr.on{border-color:var(--acc);background:rgba(69,208,143,.1)}
 /* v3.16 My Team: tools (settings style) vs player actions (accent) */
 .pltools2{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 8px}
-.tbtn{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:30px;padding:0 11px;border-radius:8px;border:1px solid var(--line);background:rgba(255,255,255,.05);color:#cfd8e6;font:600 12px Inter,system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+.tbtn{display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:0 11px;border-radius:8px;border:1px solid var(--line);background:rgba(255,255,255,.05);color:#cfd8e6;font:600 12px Inter,system-ui,sans-serif;cursor:pointer;white-space:nowrap}
 .tbtn:hover:not(:disabled){border-color:#8aa0bf;color:var(--fg)}
 .tbtn:disabled{opacity:.35;cursor:default}
-.tbtn.ico{width:30px;padding:0}
+.tbtn.ico{padding:0}
 .tbtn.warn{color:#ff9f9f;border-color:rgba(255,107,107,.35)}
 #planner .gwnav{display:grid!important;grid-template-columns:34px minmax(0,1fr) 34px;align-items:center;gap:6px;margin:0 0 6px;padding:0;width:100%;box-sizing:border-box}
 #planner .gwnav .gwt{min-width:0!important;width:auto!important;text-align:center}
@@ -5701,7 +1277,7 @@ a.pn[data-pi] .picon{margin:0;vertical-align:0}
 #planner .gwnav .gwb{width:34px;height:34px}
 #planner .gwnav .gwsum{grid-column:1/-1;text-align:center;font-size:11px;color:var(--gold)}
 #planner .ppill{min-width:0;padding:3px 8px;border-radius:9px}
-#planner .ppill b{font-size:14px}#planner .ppill small{font-size:11px;letter-spacing:.03em}#planner .ppill .pd{font-size:11px;margin-top:0}
+#planner .ppill .pd{margin-top:0}
 #planner .fmpill b{font-size:14px}
 #planner .pitch{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:start}
 #planner .pitch>.ppills{min-width:0}#planner .pitch>.ppills .ppill{flex:1 1 0;min-width:0;overflow:hidden}
@@ -5712,7 +1288,7 @@ a.pn[data-pi] .picon{margin:0;vertical-align:0}
 #planner .pitch>.ppills.l{grid-column:1;justify-content:flex-start}
 #planner .pitch>.ppills.r{grid-column:3;justify-content:flex-end}
 #planner .pitch>.fmpill{position:static;grid-column:2;grid-row:1;align-self:center;margin-top:6px}
-#planner .pzoom,#planner #pl-info,#planner .infobar{display:none!important}
+#planner #pl-info{display:none!important}
 #planner .plleft,#planner .plside{min-width:0}
 @media (max-width:860px){#planner .plgrid{grid-template-columns:minmax(0,1fr)!important}}
 #planner .pitch,#planner .benchbox{min-width:0;max-width:100%;box-sizing:border-box}
@@ -5731,23 +1307,19 @@ a.pn[data-pi] .picon{margin:0;vertical-align:0}
 .pstool #ps-q{flex:1 1 200px;min-width:0;height:36px;box-sizing:border-box}
 .pstool .pseg{flex:none}
 #s-fix .ps-info{margin:6px 0 0;padding:6px 10px;font-size:12px}
-.ps-meta{margin:4px 0 0;font-size:12px}
-table.pstats td{padding:3px 9px;line-height:1.2}
+table.pstats td{line-height:1.2}
 table.pstats td.ps-name{white-space:nowrap}
 table.pstats td.ps-name .picon.face{width:20px;height:24px;min-width:20px;max-width:20px;max-height:24px;border-radius:5px;margin-right:6px;vertical-align:middle}
 table.mkt td.pl .picon.face{width:20px;height:24px;min-width:20px;max-width:20px;max-height:24px;border-radius:5px}
 table.mkt td{padding-top:4px;padding-bottom:4px}
 /* v3.37 Player stats: compact columns so every column fits; narrow screens pick a column group */
-table.pstats{width:100%;min-width:0;table-layout:auto;font-size:12px}
+table.pstats{table-layout:auto}
 table.pstats th,table.pstats td{padding:3px 3px}
-table.pstats td.ps-name{max-width:none}
 table.pstats td.ps-name a.pn{display:inline-block;max-width:84px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
-table.pstats{font-size:11px}
-table.pstats th.ps-group{font-size:11px;letter-spacing:.06em;white-space:nowrap;padding:6px 4px 2px}
+table.pstats th.ps-group{white-space:nowrap;padding:6px 4px 2px}
 table.pstats thead tr:nth-child(2) th{font-size:11px;padding:2px 4px 6px;white-space:nowrap}
 table.pstats th.ps-base{font-size:11px;white-space:nowrap}
-table.pstats td.ps-name{min-width:0;max-width:150px;overflow:hidden;text-overflow:ellipsis}
-table.pstats th.ps-name{min-width:0}
+table.pstats td.ps-name{max-width:150px;overflow:hidden;text-overflow:ellipsis}
 .psgrp .psg-m{display:none}
 .pslab{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);align-self:center;margin:0 -2px 0 4px}
 .pspos button{min-width:42px}
@@ -5838,10 +1410,9 @@ table.pstats td.ps-name,table.pstats th.ps-name{min-width:0!important}
 .pph.egy{--egyimg:url(data:image/jpeg;base64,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)}.pph.egy::before{content:"";position:absolute;inset:0;z-index:-2;pointer-events:none;background:var(--egyimg) center/cover no-repeat}
 .panel>.top.egy .tfl i{display:none}
 .panel>.top.egy .tfl{background:url(data:image/jpeg;base64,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) center/100% 100% no-repeat}
-
 /* ===== v3.41 layout preview: icon rail (desktop), profile banner, underlined page tabs, upper-case section titles ===== */
 .hbn{min-height:112px;padding:16px 20px!important;gap:16px!important;margin-bottom:12px;align-items:center}
-.hbn .hbav{position:relative;flex:none;width:76px;height:76px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 30% 25%,#2a4a7a,#13233f 70%);box-shadow:0 0 0 3px rgba(255,255,255,.9),0 8px 22px rgba(0,0,0,.45)}
+.hbn .hbav{position:relative;flex:none;width:76px;height:76px;border-radius:50%;display:grid;place-items:center}
 .hbn .hbav b{font:700 26px var(--fd);color:#fff;letter-spacing:.02em}
 .hbn .hbfl{position:absolute;right:-6px;bottom:2px;width:30px;height:20px;object-fit:cover;border-radius:3px;box-shadow:0 0 0 2px #0b1220,0 2px 6px rgba(0,0,0,.5)}
 .hbn .hbtx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
@@ -5852,15 +1423,13 @@ table.pstats td.ps-name,table.pstats th.ps-name{min-width:0!important}
 .hbn .hbkp>div{display:flex;flex-direction:column;align-items:flex-end;text-shadow:0 1px 4px rgba(0,0,0,.9)}
 .hbn .hbkp small{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#cfd8e6}
 .hbn .hbkp b{font:700 26px var(--fd);color:#fff}
-.hbn .cdpill{margin:0;backdrop-filter:blur(6px);background:rgba(11,18,32,.55);border:1px solid rgba(69,208,143,.4)}
 #s-home .hero2 .deadline-head{display:none}
-#s-home .hero2{padding:12px 18px!important}
 #s-home .hero2 .herok{margin:0!important;width:100%;grid-template-columns:repeat(auto-fit,minmax(130px,1fr))!important}
 #s-home .hero2 .herok>div:nth-child(1),#s-home .hero2 .herok>div:nth-child(2){display:none}
-#s-home .hero2 .herok>div:nth-child(3){border-left:0;padding-left:0}
+#s-home .hero2 .herok>div:nth-child(3){padding-left:0}
 /* v3.53: Projected / Bank / Free transfers: centred, in the app's display font and colours */
 #s-home .hero2{padding:14px 10px!important}
-#s-home .hero2 .herok>div{align-items:center!important;justify-content:center;text-align:center;padding:4px 12px!important;gap:3px!important;border-left:1px solid var(--line)!important}
+#s-home .hero2 .herok>div{align-items:center!important;text-align:center;padding:4px 12px!important;gap:3px!important;border-left:1px solid var(--line)!important}
 #s-home .hero2 .herok>div:nth-child(3){border-left:0!important}
 #s-home .hero2 .herok small{font:700 12px/1.2 var(--fd)!important;letter-spacing:.14em!important;text-transform:uppercase;color:var(--acc)!important}
 #s-home .hero2 .herok b{font:700 34px/1.05 var(--fd)!important;letter-spacing:.01em;color:var(--fg);font-variant-numeric:tabular-nums}
@@ -5869,10 +1438,10 @@ table.pstats td.ps-name,table.pstats th.ps-name{min-width:0!important}
 @media (max-width:640px){#s-home .hero2 .herok small{min-height:2.5em;display:flex!important;align-items:flex-end;justify-content:center;font-size:11px!important;letter-spacing:.07em!important}#s-home .hero2 .herok b{font-size:28px!important}#s-home .hero2 .herok .hs2{font-size:12px!important}}
 @media (max-width:640px){#s-home .hero2 .herok{grid-template-columns:repeat(3,minmax(0,1fr))!important;row-gap:0!important}#s-home .hero2 .herok>div{padding:0 6px!important;border-left:0!important}#s-home .hero2 .herok b{font-size:20px}#s-home .hero2 .herok .hs2{font-size:11px}}
 @media (max-width:640px){
-  .hbn{min-height:0;padding:12px 14px!important;gap:12px!important;flex-wrap:wrap}
-  .hbn .hbav{width:54px;height:54px}.hbn .hbav b{font-size:20px}.hbn .hbfl{width:24px;height:16px;right:-5px}
-  .hbn .hbtx h2{font-size:26px}
-  .hbn .hbkp{width:100%;justify-content:space-between;gap:10px}.hbn .hbkp>div{align-items:flex-start}.hbn .hbkp b{font-size:20px}
+  .hbn{flex-wrap:wrap}
+  .hbn .hbav b{font-size:20px}.hbn .hbfl{width:24px;height:16px;right:-5px}
+  
+  .hbn .hbkp{width:100%;justify-content:space-between;gap:10px}.hbn .hbkp>div{align-items:flex-start}
 }
 /* section titles: upper-case, quieter */
 #s-home .card.hc .th h3,.ptl h2{text-transform:uppercase;letter-spacing:.05em}
@@ -5880,7 +1449,7 @@ table.pstats td.ps-name,table.pstats th.ps-name{min-width:0!important}
 @media (min-width:980px){
   .panel{display:grid;grid-template-columns:86px minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr)}
   .panel>.top{grid-column:1 / -1;grid-row:1}
-  .panel>nav#nav{grid-column:1;grid-row:2 / 4;flex-direction:column;flex-wrap:nowrap;align-items:stretch;justify-content:flex-start;gap:6px;padding:12px 8px;border-bottom:0;border-right:1px solid var(--line);background:rgba(8,13,24,.72)}
+  .panel>nav#nav{grid-column:1;grid-row:2 / 4;flex-direction:column;flex-wrap:nowrap;align-items:stretch;justify-content:flex-start;gap:6px;padding:12px 8px;border-bottom:0}
   .panel>nav#nav .nink{display:none}
   .panel>nav#nav a{flex-direction:column;justify-content:center;gap:5px;padding:11px 4px 9px;border-radius:14px;font-size:11px;text-align:center;border:1px solid transparent}
   .panel>nav#nav a svg{width:22px;height:22px}
@@ -5895,7 +1464,6 @@ table.pstats td.ps-name,table.pstats th.ps-name{min-width:0!important}
   .panel>.subnav .seg button:hover{color:var(--fg)}
   .panel>main#out{grid-column:2;grid-row:3;min-height:0}
 }
-
 /* ===== v3.43 theme "Midnight": slate navy (not black), soft emerald + violet, upright headings, one type scale ===== */
 .root{font:400 14px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:0}
 .root b,.root strong{font-weight:600}
@@ -5941,7 +1509,6 @@ nav#nav a.on,.subnav .seg button.on{box-shadow:none}
 .hbn .hbav .hblion{position:absolute;inset:14%;background:url(data:image/png;base64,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) center/contain no-repeat}
 .hbn .hbtx h2{font-family:var(--fh);font-weight:700;font-size:32px!important;letter-spacing:.005em}
 @media (max-width:640px){.hbn .hbtx h2{font-size:26px!important}}
-.hbn .cdpill{border-color:rgba(69,208,143,.5)!important;color:#7fe0b2}
 .selbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:4px 0 6px;font-size:12px;color:var(--mut)}
 .selbar.on{color:var(--fg)}
 .selbar b{color:var(--acc)}
@@ -5956,7 +1523,6 @@ td.selc,th.selc{width:26px;padding:0 2px 0 6px!important;text-align:center}
 tr.sel td{background:rgba(69,208,143,.07)!important}
 .nfq{margin:8px 0 2px}
 .nfq input{width:100%;box-sizing:border-box;height:38px;border-radius:10px;border:1px solid var(--line);background:#121a2b;color:var(--fg);padding:0 12px;font:400 14px Inter,sans-serif}
-
 /* ===== v3.44 readable text: larger base size, brighter secondary text ===== */
 .root{font-size:15px}
 .hc{font-size:14px!important;line-height:1.5!important}
@@ -5988,27 +1554,7 @@ tr.sel td{background:rgba(69,208,143,.07)!important}
 .root.th-pitch #s-home .card.hc.lgc,.root.th-pitch #s-home .card.hc.seast{--hbar:linear-gradient(90deg,#8a7a2e,#6b5e22)}
 .root.th-pitch #f button[type=submit],.root.th-pitch .go{background:#7fd99f!important;color:#0b2a1c!important}
 .psl{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:'h h h' 'row row out';align-items:center;gap:2px 14px;margin:0 0 8px;padding:8px 14px;border-radius:12px;border:1px solid var(--line);background:linear-gradient(90deg,rgba(95,214,154,.10),rgba(139,108,246,.10))}
-.psl-h{grid-area:h;display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline}
-.psl-h b{font-family:var(--fd);font-weight:700;font-size:16px;text-transform:uppercase;letter-spacing:.03em}
-.psl-h small{font-size:13px}
-.psl-row{grid-area:row;display:flex;align-items:center;gap:10px}
-.psl-end{display:flex;flex-direction:column;align-items:center;min-width:52px}
-.psl-end small{font-size:11px;text-transform:uppercase;letter-spacing:.06em}
-.psl-end b{font-family:var(--fd);font-weight:700;font-size:16px}
-.psl-end{flex-direction:row!important;gap:5px;align-items:baseline!important;min-width:0!important}
-@media (max-width:640px){.psl{grid-template-areas:'h h h' 'row row row' 'out out out'}.psl-out{justify-content:flex-start}}
-#pl-sl{flex:1;min-width:0;accent-color:var(--acc);height:28px;cursor:pointer}
-.psl-hz{display:inline-flex;gap:3px;margin-left:auto;padding:2px;border-radius:999px;border:1px solid var(--line)}
-.psl-hz button{all:unset;cursor:pointer;padding:3px 10px;border-radius:999px;font:600 12px Inter,sans-serif;color:var(--mut)}
-.psl-hz button.on{background:var(--acc);color:#0b2a1c}
-.psl-mc{font-size:12px;color:var(--mut);border-left:1px solid var(--line);padding-left:8px}
-.psl-note{grid-column:1 / -1;font-size:12px;color:#efcf7d}
-.psl-alt{grid-column:1 / -1;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-top:4px;padding:7px 10px;border-radius:10px;background:rgba(124,108,240,.14);border:1px solid rgba(124,108,240,.35);font-size:13px}
-.psl-alt b{color:var(--fg)}
-.psl-wc{all:unset;cursor:pointer;margin-left:auto;padding:5px 12px;border-radius:999px;background:var(--acc);color:#0b2a1c;font:600 12.5px Inter,sans-serif}
-.psl-best{all:unset;cursor:pointer;color:var(--acc);font-weight:600;text-decoration:underline;text-underline-offset:2px}
-.psl-out{grid-area:out;min-width:150px;justify-content:flex-end;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;font-size:13px;color:var(--mut)}
-.psl-out b{font-family:var(--fd);font-weight:700;font-size:20px;color:var(--acc)}
+@media (max-width:640px){.psl{grid-template-areas:'h h h' 'row row row' 'out out out'}}
 .pgbar{display:flex;align-items:center;justify-content:center;gap:12px;margin:6px 0 0;font-size:12px;color:var(--mut);font-variant-numeric:tabular-nums}
 .pgbar button{all:unset;cursor:pointer;padding:7px 14px;border-radius:999px;border:1px solid var(--line);color:var(--acc);font:600 13px Inter,sans-serif;min-height:20px}
 .pgbar button[disabled]{opacity:.35;cursor:default}
@@ -6085,7 +1631,6 @@ tr.sel td{background:rgba(69,208,143,.07)!important}
 .capbar{height:8px;border-radius:5px;background:rgba(255,255,255,.07);overflow:hidden}.capbar i{display:block;height:100%;border-radius:5px;background:linear-gradient(90deg,#f6c343,#f0a51f)}
 .capv{display:flex;flex-direction:column;align-items:flex-end;min-width:64px}.capv b{font:800 16px/1.1 var(--fd);font-variant-numeric:tabular-nums}.capv small{font-size:10.5px;color:var(--mut);white-space:nowrap}
 @media (max-width:560px){.capr{grid-template-columns:auto minmax(0,1fr) auto auto;row-gap:4px}.capbar{grid-column:2/-1;grid-row:2}}
-.tvar{font-family:'Noto Kufi Arabic','Segoe UI',Tahoma,sans-serif;font-weight:700;font-size:.95em;color:var(--txt);display:inline-block;padding:0 7px;margin-inline-start:6px;border-radius:6px;background:rgba(255,255,255,.07);border:1px solid var(--line);line-height:1.5}
 .mwtv{text-align:center;font-size:12px;color:var(--mut);margin-top:3px}.mwtv .tvch{white-space:normal}
 @media (min-width:861px){#planner .plgrid.hist{grid-template-columns:minmax(0,1.3fr) minmax(300px,1fr)!important;gap:14px!important}}
 .hst{display:grid;grid-template-columns:168px minmax(0,1fr);gap:10px;margin-bottom:12px}
@@ -6146,7 +1691,7 @@ a.pn[data-pi]{padding:5px 0;margin:-5px 0}
 /* 7: page titles without the banner; search on its own row */
 .ptl{margin:0 0 10px}.ptl h2{font:700 26px var(--fd);margin:0 0 2px}.ptl .sub{margin:0}
 .mkctl{flex-wrap:wrap}#mk-q{flex:1 1 100%!important;width:100%;min-width:0}
-.mkviews{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.mkviews button{flex:none;white-space:nowrap}
+.mkviews{overflow-x:auto;scrollbar-width:none}.mkviews button{flex:none;white-space:nowrap}
 /* 9: first column stays put; a fade shows there is more to the right */
 .tw table th:first-child,.tw table td:first-child{position:sticky;left:0;z-index:1;background:#101a2c}
 .tw table thead th:first-child{z-index:2}
@@ -6209,9 +1754,6 @@ a.pn[data-pi]{padding:5px 0;margin:-5px 0}
 .pinl{margin-top:3px}.pinl small{display:inline!important;margin-left:6px}
 table.lgt tr.lgtop td{background:var(--tbg)}
 table.lgt tr.lgtop td:first-child{box-shadow:inset 3px 0 0 var(--tbc,transparent)}
-table.lgt tr.lgtop1{--tbc:#f6c343}table.lgt tr.lgtop2{--tbc:#c8d2e1}table.lgt tr.lgtop3{--tbc:#cd7f32}
-table.lgt tr.lgtop1 td{--tbg:rgba(246,195,67,.13)}table.lgt tr.lgtop2 td{--tbg:rgba(200,210,225,.08)}table.lgt tr.lgtop3 td{--tbg:rgba(205,127,50,.1)}table.lgt tr.lgtop4 td,table.lgt tr.lgtop5 td{--tbg:rgba(69,208,143,.05)}
-table.lgt tr.lgtop1 td:first-child b{color:var(--gold)}
 .tico{display:inline-block;margin-right:6px;font-size:16px;line-height:1;vertical-align:-1px}
 .tico.t1{font-size:20px;animation:crown 2.4s ease-in-out infinite;transform-origin:50% 90%}
 @keyframes crown{0%,100%{transform:rotate(-8deg)}50%{transform:rotate(8deg) translateY(-1px)}}
@@ -6223,16 +1765,14 @@ tr.lggap td{text-align:left;padding-left:48px!important;color:var(--mut);font-si
 .srcd.top{margin:0 0 12px}
 .kind.k-excl{background:#5a1630;color:#ff9fbf}
 .hnt small i.ex{color:#ff9fbf}
-.kitw.ckit-s{position:relative;display:inline-block;width:22px;height:22px;flex:none;vertical-align:middle}
-.kitw.ckit-s svg,.kitw.ckit-s img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 .crow .cn{display:grid;grid-template-columns:24px minmax(0,1fr);column-gap:6px;align-items:center;min-width:0;overflow:hidden}
-.crow .cn small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.crow .cn small{overflow:hidden;text-overflow:ellipsis;min-width:0}
 .crow,.clh{grid-template-columns:minmax(0,1fr) 48px 26px 74px!important}
 @media (max-width:640px){.cmpempty{padding:18px 12px}}
 .crow .cp{text-align:right;white-space:nowrap}
 .crow .cn .kitw,.crow .cn .picon{grid-row:span 2;align-self:center}
 .crow .cn .picon.face{width:24px;height:30px;min-width:24px;max-width:24px;max-height:30px;margin:0}
-.crow .cn b{grid-column:2;align-self:end;line-height:1.2}.crow .cn small{grid-column:2;align-self:start;display:flex!important;align-items:center;gap:4px;color:var(--mut);font-size:11px;line-height:1.3}
+.crow .cn b{grid-column:2;align-self:end;line-height:1.2}.crow .cn small{grid-column:2;align-self:start;display:flex!important;align-items:center;gap:4px;line-height:1.3}
 .crow .cn small .pb{font-size:10px;padding:0 4px;line-height:15px;position:static}
 .lgpk{position:relative;flex:1 1 100%;min-width:0;order:-1}
 .wch:has(.lgpk)>b{font-size:12px;color:var(--mut);font-weight:600}
@@ -6255,11 +1795,6 @@ tr.lggap td{text-align:left;padding-left:48px!important;color:var(--mut);font-si
 @media (max-width:640px){.hgrid{grid-template-columns:1fr}}
 /* Fixtures v3.11 pages: Market, Head to head, Accuracy */
 section.s.fx2{padding:16px}
-.mhero{position:relative;padding:18px 22px;border-radius:14px;background:linear-gradient(120deg,rgba(14,58,52,.9),rgba(3,10,20,.9) 60%);border:1px solid var(--line);margin-bottom:14px}
-.mhero .eyebrow{color:var(--acc);font-size:11px;letter-spacing:.14em}
-.mhero h2{font:700 30px/1.1 var(--fd);margin:4px 0 6px}
-.mhero h2 em{font-style:normal;color:var(--acc)}
-.mhero p{margin:0 0 10px;color:var(--mut);font-size:13px}
 .mbtn{display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:999px;border:1px solid rgba(69,208,143,.45);background:rgba(69,208,143,.1);color:var(--acc);font:600 13px Inter,system-ui,sans-serif;cursor:pointer}
 .mbtn:hover{background:var(--acc);color:#04221a}
 .mbtn.big{padding:10px 16px;border-radius:12px;font-size:13px;width:100%;justify-content:center}
@@ -6352,8 +1887,6 @@ table.cmpv th.cmk{position:sticky;left:0;z-index:1;background:#0f1a2c;text-align
 table.cmpv thead th{background:#0f1a2c;vertical-align:bottom}
 table.cmpv th.cph a.pn{display:block;color:var(--fg);font-weight:700;font-size:14px;text-decoration:none;white-space:nowrap}
 table.cmpv th.cph small{display:block;font-size:11px;color:var(--mut);font-weight:500;white-space:nowrap;margin-top:2px}
-table.cmpv .kitw.ckit{display:block;position:relative;width:36px;height:36px;margin:0 auto 4px}
-table.cmpv .kitw.ckit svg,table.cmpv .kitw.ckit img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 table.cmpv td b{font-size:14px}
 table.cmpv td b.best{color:var(--acc)}
 table.cmpv td b.best::after{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--acc);margin-left:4px;vertical-align:middle}
@@ -6361,9 +1894,6 @@ table.cmpv .cfx{margin-top:3px}
 table.cmpv tbody tr:hover td{background:rgba(255,255,255,.025)}
 .cmpempty{display:flex;flex-direction:column;align-items:center;gap:8px;padding:60px 20px;color:var(--mut);text-align:center}
 .cico{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:rgba(69,208,143,.18);color:var(--acc);font-size:20px}
-.cmph{display:flex;justify-content:space-between;align-items:flex-end;gap:10px;flex-wrap:wrap;margin:6px 0 10px;padding-bottom:10px;border-bottom:1px solid var(--line)}
-.cmph h3{font:700 20px var(--fd);margin:2px 0}
-.cmph p{margin:0;font-size:12px}
 .cmpp{display:flex;gap:6px}
 .cmpp span{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);padding:4px 10px;border-radius:999px;border:1px solid var(--line)}
 .cmpp span.g{border-color:rgba(69,208,143,.45);color:var(--acc)}
@@ -6440,20 +1970,16 @@ table.cmpt small.d{display:block;font-size:11px}
 .ppback{position:sticky;top:0;z-index:2;padding:10px 16px;background:rgba(11,18,32,.92);backdrop-filter:blur(6px);border-bottom:1px solid var(--line)}
 .ppb{font:600 13px Inter,system-ui,sans-serif;color:var(--fg);background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:10px;padding:8px 14px;cursor:pointer}
 .ppb:hover{border-color:var(--acc);color:var(--acc)}
-.ppwrap,.ppage .pcols,.ppage .simg,.ppage .psh,.ppage .pexp,.ppage>div>.tw,.ppage>div>.pcard{margin-left:16px;margin-right:16px}
+.ppwrap,.ppage .simg,.ppage .psh,.ppage>div>.tw,.ppage>div>.pcard{margin-left:16px;margin-right:16px}
 .pcard{background:linear-gradient(160deg,rgba(26,48,78,.75),rgba(14,26,44,.8));border:1px solid var(--line);border-radius:14px;padding:14px 16px}
 .ppwrap{margin-top:14px}
-.phead{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(220px,300px);gap:12px 20px;padding:20px 24px}
 .phl h1{font:700 34px/1.05 var(--fd);margin:0 0 6px}
 .pmeta{margin:0;font-size:16px;color:var(--mut)}.pmeta b{color:var(--fg)}
 .pid{margin:4px 0 8px;font-size:12px;color:var(--mut)}
 .pprice{display:flex;flex-direction:column;gap:2px}
 .pprice b{font:700 26px var(--fd)}
 .pprice span{font-size:13px;font-weight:700}
-.pupd{font-size:12px;color:var(--mut);margin:8px 0 0;display:flex;align-items:center;gap:6px}
-.pupd .dot{width:8px;height:8px;border-radius:50%;background:var(--good)}.pupd .dot.warn{background:var(--warn)}
 .pkit{align-self:center}
-.prad{display:flex;flex-direction:column;align-items:center}
 .radw{position:relative;width:240px;height:220px}
 .radar{position:absolute;left:20px;top:18px;width:200px;height:184px}
 .radar .rg{fill:none;stroke:rgba(255,255,255,.18);stroke-width:1}
@@ -6463,16 +1989,6 @@ table.cmpt small.d{display:block;font-size:11px}
 .rl{position:absolute;display:flex;flex-direction:column;align-items:center;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);line-height:1.1}
 .rl b{font:700 13px var(--fd);color:var(--fg)}
 .rl.t{top:0;left:50%;transform:translateX(-50%)}.rl.b{bottom:0;left:50%;transform:translateX(-50%)}.rl.l{left:0;top:46%}.rl.r{right:0;top:46%}
-.pabout{grid-column:1/-1;border-top:1px dashed var(--line);border-bottom:1px solid var(--line);padding:10px 4px}
-.pabout summary{cursor:pointer;font-weight:700}
-.pabout p{color:var(--mut);font-size:13px;margin:8px 0 0}
-.ptiles{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px dashed var(--line);border-radius:10px}
-.ptiles>div{padding:12px 16px;border-left:1px dashed var(--line);display:flex;flex-direction:column;gap:2px}
-.ptiles>div:first-child{border-left:0}
-.ptiles small{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--mut)}
-.ptiles b{font:700 30px/1.05 var(--fd)}
-.ptiles b i{font:500 13px Inter,system-ui,sans-serif;color:var(--mut);margin-left:4px;font-style:normal}
-.ptiles span{font-size:12px;color:var(--mut)}
 .pchart{grid-column:1/-1}
 .pch{display:flex;gap:10px;align-items:baseline;margin-bottom:8px}.pch b{font-size:14px;text-transform:uppercase;letter-spacing:.06em}
 .pbars{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:10px;align-items:end}
@@ -6484,17 +2000,11 @@ table.cmpt small.d{display:block;font-size:11px}
 .pbar.proj .pbw i{background:rgba(69,208,143,.18);border:1.5px dashed rgba(69,208,143,.6);border-bottom:0}
 .pbar small{font-size:11px;color:var(--mut)}
 .pbar small.m{font-size:11px;color:var(--t3)}
-.pleg{display:flex;gap:14px;justify-content:center;font-size:11px;color:var(--mut);margin-top:6px}
-.pleg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
-.pleg .lb{background:#7c879a}.pleg .lp{background:rgba(69,208,143,.25);border:1px dashed var(--acc)}
-.pcols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:12px}
-.pcols.two{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
-@media (max-width:900px){.pcols,.pcols.two,.phead{grid-template-columns:1fr}.ptiles{grid-template-columns:repeat(2,1fr)}.pbars{gap:4px}}
+@media (max-width:900px){.pbars{gap:4px}}
 .pcard .eyebrow{color:var(--acc);font-size:11px;letter-spacing:.14em;display:block;margin-bottom:6px}
 .pcard h3{font:700 20px var(--fd);margin:0 0 10px}
 .sprows>div{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px}
 .sprows>div:last-child{border:0}
-.rbig{display:flex;align-items:baseline;gap:8px;margin-bottom:6px}.rbig b{font:700 34px var(--fd);color:#8be08f}.rbig small{color:var(--mut);font-size:12px}
 .pacts{display:flex;flex-direction:column;gap:10px;justify-content:center}
 .sov{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-bottom:10px}
 .sov>div{background:rgba(11,18,32,.55);border:1px solid var(--line);border-radius:10px;padding:8px}
@@ -6506,19 +2016,11 @@ table.cmpt small.d{display:block;font-size:11px}
 .fsg p{display:flex;justify-content:space-between;margin:0;padding:6px 0;font-size:13px;border-bottom:1px solid rgba(255,255,255,.04)}
 .fsg p b{font-family:ui-monospace,Consolas,monospace}
 .fsg p.sm{font-size:11px;color:var(--t3);border:0;padding-top:0}
-.sigtop{display:flex;gap:10px;align-items:stretch;margin-bottom:10px}
-.sigtop>div{flex:1;background:rgba(11,18,32,.55);border:1px solid var(--line);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column}
-.sigtop b{font:700 26px var(--fd)}
-.sigtop small{font-size:11px;color:var(--mut)}
-.sigl.sbuy,.sigl.buy{color:var(--good)}.sigl.hold{color:var(--gold)}.sigl.sell{color:var(--bad)}
-.psig p{font-size:13px;margin:0 0 10px}
-.sigbar{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;margin-bottom:10px}
 .sigchip{font:700 12px Inter,system-ui,sans-serif;padding:8px 12px;border-radius:8px;border:1px solid currentColor}
 .sigchip.sbuy,.sigchip.buy{color:var(--good);background:rgba(63,220,138,.1)}.sigchip.hold{color:var(--gold);background:rgba(246,195,67,.1)}.sigchip.sell{color:var(--bad);background:rgba(255,111,111,.1)}
 .sgt{position:relative;height:30px;background:linear-gradient(90deg,#ff5a6a,#f6c343 50%,#3fdc8a) top/100% 6px no-repeat;border-radius:4px;display:flex;justify-content:space-between;align-items:flex-end}
 .sgt i{position:absolute;top:-5px;width:14px;height:14px;margin-left:-7px;border-radius:50%;background:#fff;box-shadow:0 0 0 2px rgba(0,0,0,.4)}
 .sgt small{font-size:11px;text-transform:uppercase;color:var(--mut)}
-.sigpts{text-align:center;padding:6px 10px;border:1px solid var(--line);border-radius:8px}.sigpts b{display:block;font:700 20px var(--fd);color:var(--acc)}.sigpts small{font-size:11px;color:var(--mut);text-transform:uppercase}
 .why{border-left:3px solid var(--line);background:rgba(255,255,255,.03);border-radius:6px;padding:7px 10px;margin-top:6px;display:flex;flex-direction:column}
 .why b{font-size:13px}.why small{font-size:12px;color:var(--mut)}
 .why.good{border-color:var(--good)}.why.bad{border-color:var(--bad)}.why.warn{border-color:var(--gold)}
@@ -6529,9 +2031,6 @@ table.cmpt small.d{display:block;font-size:11px}
 .simc:hover{border-color:var(--acc)}
 .simc small{font-size:11px}
 .simc span{display:flex;justify-content:space-between;margin-top:8px;font-size:13px}
-.pexp{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:24px}
-.pexp>*{padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.03);color:var(--fg);font:600 13px Inter,system-ui,sans-serif;text-align:left;cursor:pointer;text-decoration:none}
-.pexp>*:hover{border-color:var(--acc);color:var(--acc)}
 .ppage>div>.tw{margin-bottom:6px}
 /* leagues and cups */
 .cuplive{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;border:1px solid rgba(69,208,143,.35);background:rgba(16,56,42,.4);margin-bottom:10px;font-size:13px}
@@ -6560,12 +2059,9 @@ table.cmpt small.d{display:block;font-size:11px}
 .shr{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0 6px}
 .cardimg{display:block;width:220px;max-width:60%;border-radius:12px;border:1px solid var(--line);margin-top:6px}
 @media (max-width:860px){.ssg{grid-template-columns:1fr}}
-
 .lens{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}.lens h4{margin:0}.lens .th{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
 .lnt td:first-child{white-space:normal}.lnk{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:5px;font-style:normal;font-size:10px;font-weight:800;margin-right:6px;vertical-align:1px}
 .lnk.ca{background:var(--gold);color:#1b1300}.lnk.tr{background:var(--acc2);color:var(--acc)}
-.apchips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.apchips span{padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.03)}
-
 .pxk{cursor:pointer}.pxk:hover{background:rgba(255,255,255,.04)}
 .pxi{display:inline-grid;place-items:center;width:14px;height:14px;border-radius:50%;border:1px solid var(--mut);font-size:9px;font-style:normal;margin-left:3px;vertical-align:1px}
 .pxp{margin:8px 0;border:1px solid var(--line);border-radius:12px;padding:8px 12px;background:rgba(255,255,255,.025)}
@@ -6647,12 +2143,9 @@ table.cmpt small.d{display:block;font-size:11px}
 #s-home .card.hc>.th:first-child h3,#s-home .hc.gwc .h3{font-family:var(--fh);font-weight:700;text-transform:uppercase;letter-spacing:.04em;font-size:15px;color:var(--fg)}
 #s-home .hc.gwc .h3 .muted{text-transform:none;letter-spacing:0}
 /* Points slider: compact; the slider maximum sits at the far end */
-.psl-h small b{color:var(--acc)}
-.psl-bn{grid-column:1 / -1;font-size:12px;color:var(--mut)}
-.psl-bn .psl-best{font-weight:600}
 @media (min-width:861px){
   .psl{padding:6px 12px;margin-bottom:6px}
-  .psl-alt{padding:5px 10px;font-size:12px;margin-top:2px}
+  
   /* tools and gameweek switcher on one row, so the pitch gets the height */
   #planner .plleft{display:flex;flex-wrap:wrap;align-content:flex-start;gap:6px 8px}
   #planner .plleft>*{flex:1 1 100%;min-width:0}
@@ -6666,7 +2159,7 @@ table.cmpt small.d{display:block;font-size:11px}
 }
 /* Live matches: two columns on wide screens */
 @media (min-width:1100px){
-  .mwday{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;align-items:start}
+  .mwday{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px}
   .mwday>.mwdh{grid-column:1 / -1}
   .mwday{align-items:stretch!important}
   .mwday>.mwr.solo{grid-column:1 / -1;justify-self:center;width:calc(50% - 7px)}
@@ -6702,14 +2195,13 @@ table.cmpt small.d{display:block;font-size:11px}
 /* small fixes: buttons include their border in their width; jersey art never pushes its card wider */
 .tbtn,.gwb,.mwa,.top .x{box-sizing:border-box}
 .jsh.real{max-width:100%;overflow:hidden}
-.psl-h small b{text-transform:none;letter-spacing:0;font-weight:700}
 @media (min-width:861px){#planner .plleft>.gwnav .gwt small{display:none}#planner .plleft>.gwnav .gwt{justify-content:center}}
 @media (max-width:640px){
   .psl{padding:8px 10px}
-  .psl-h small{font-size:12px}
-  .psl-bn{display:none}
-  .psl-alt{font-size:12px;padding:6px 8px}
-  .psl-alt>span{flex:1 1 100%}
+  
+  
+  
+  
   #s-home .herok .hs2{font-size:11px}
 }
 /* Daylight theme: the dark design turned light (hues kept); photos, kits, flags and the pitch keep their real colours */
@@ -7223,13 +2715,6 @@ ${cur && cur !== MYID ? `<div class="idact">${isFr ? '' : `<button type="button"
     return true;
   }
   // surnames of Premier League players who have played (or are flagged) this season, matched as whole words
-  function plMatcher() {
-    if (!BS) return () => false;
-    const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const nm = new Set(); BS.elements.filter((e) => e.minutes > 0 || e.status !== 'a' || +e.selected_by_percent >= 1).forEach((e) => { [e.web_name, e.second_name].forEach((n) => { n = String(n || '').trim(); if (n.length >= 4) nm.add(n.normalize('NFD').replace(/[\u0300-\u036f]/g, '')); }); });
-    const re = new RegExp('\\b(' + [...nm].map(reEsc).join('|') + ')\\b', 'i');
-    return (s) => re.test(String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
-  }
   const NEG_RE = /\b(injur\w*|ruled out|out for|hamstring|groin|knee|ankle|calf|thigh|knock|(?:fitness|injury|major|serious|late|big) doubt|doubt (?:for|over|ahead of)|doubtful|is a doubt|surgery|suspen\w*|red card|withdr\w*|sidelined|setback|illness|ill\b|miss(es|ed|ing)? |limp\w*|scan|blow|absent|unavailable|fitness concern|benched|dropped from|rested|rotated|left out|on the bench|won'?t start|not in the squad|missed training)/i;
   // Sudden incidents that FPL often hasn't flagged yet
   const INCIDENT_RE = /\b(accident|crash\w*|hospital\w*|collaps\w*|ill(ness)?|sick\w*|virus|bug|personal reasons|family (reasons|matter|emergency)|bereave\w*|compassionate|arrest\w*|police|charged|fitness test|late (fitness )?test|injured in training|training (injury|knock)|knock in training|limped off|stretchered|withdr[ae]w\w*|pulled out|sent home|left the (camp|squad)|ruled out|scan|setback|surgery|operation|suspen\w*|ban(ned)?|red card)\b/i;
@@ -7947,6 +3432,7 @@ ${lab.length ? `<div class="kpis uni three"><div class="kpi"><small>Gameweeks sc
   // v3.68: beIN SPORTS channel numbers per match (Middle East and North Africa listing, cached on the device)
   const TVK = 'elevnTv'; let TV = {}; try { TV = JSON.parse(localStorage.getItem(TVK) || '{}') || {}; } catch (e) { TV = {}; }
   async function tvLoad(fxs) {
+    return false; // v3.88: FotMob's listing now refuses requests without its own site key, so no new channel numbers; saved ones still show
     const need = fxs.filter((f) => f.kickoff_time && (!TV[f.id] || (!f.finished && Date.now() - TV[f.id].at > 6 * 36e5))); if (!need.length) return false;
     const days = [...new Set(need.map((f) => new Date(Date.parse(f.kickoff_time)).toISOString().slice(0, 10).replace(/-/g, '')))]; const ms = []; let any = false;
     for (const d of days) { try { const L = await fastGet(FM_API + 'matches?date=' + d); (L.leagues || []).forEach((lg) => { if (lg.primaryId === 47 || lg.id === 47) ms.push(...(lg.matches || [])); }); } catch (e) {} }
@@ -7958,7 +3444,7 @@ ${lab.length ? `<div class="kpis uni three"><div class="kpi"><small>Gameweeks sc
   const tvch = (fid, full) => { const ch = (TV[fid] || {}).ch || []; const nums = [...new Set(ch.map((c) => (c.match(/^bein\s*sports?\s*(\d+)$/i) || [])[1]).filter(Boolean))];
     const extra = full ? ch.filter((c) => !/^bein\s*sports?\s*\d+$/i.test(c) && !/connect/i.test(c)).map((c) => c.replace(/^bein\s*(sports?\s*)?/i, '').trim() || c) : [];
     const lbl = nums.length ? nums.map((n) => 'beIN SPORTS ' + n).join(' / ') : 'beIN SPORTS';
-    return `<span class="tvch" title="${esc(ch.length ? ch.join(', ') : 'beIN SPORTS (Middle East and North Africa)')}">📺 <b>${lbl}</b>${extra.length ? ` <small class="muted">(${esc(extra.join(', '))})</small>` : ''}</span>`; };
+    return `<span class="tvch" title="${esc(ch.length ? ch.join(', ') : 'beIN SPORTS (Middle East and North Africa). The channel number is not available: the listing Elevn used no longer shares it.')}">📺 <b>${lbl}</b>${nums.length ? '' : ' <small class="muted" style="white-space:nowrap">· channel no. unavailable</small>'}${extra.length ? ` <small class="muted">(${esc(extra.join(', '))})</small>` : ''}</span>`; };
   // v3.81: match preview for upcoming games, all from FPL data: table, form, goals, head-to-head, fixture difficulty, players to watch, injuries
   function preMatch(A, f) {
     try {
@@ -8689,11 +4175,7 @@ ${chips.length ? `<p class="muted fine">Chips played: ${chips.join(' · ')}</p>`
     const vw = t.closest('[data-view]'); if (vw) { ev.preventDefault(); showView(vw.dataset.view); return; }
     const cd = t.closest('[data-card]'); if (cd && !cd.hasAttribute('data-with')) { if (PLAN && PLAN.sel) { PLAN.sel = null; renderPlanner(); return; } openQuick(+cd.dataset.card, cd); return; }
     const pr = t.closest('[data-prof]'); if (pr) { openProfile(+pr.dataset.prof); return; }
-    const dot = t.closest('[data-dot]'); if (dot) { slideTo(dot.closest('[data-slider]'), +dot.dataset.dot); return; }
     const tb = t.closest('[data-tab]'); if (tb) { PLAN.tab = tb.dataset.tab; renderPlanner(); return; }
-    const aps = t.closest('[data-apst]'); if (aps) { PLAN.autoStyle = aps.dataset.apst; PLAN.auto = null; renderPlanner(); return; }
-    if (t.closest('#ap-run')) { PLAN.auto = { busy: true }; renderPlanner(); setTimeout(() => { try { const st0 = PLAN.autoStyle || 'steady'; PLAN.auto = autoPlan(st0); const other = autoPlan(st0 === 'steady' ? 'climber' : 'steady'); const sig = (r) => r.path.map((w) => w.moves.map((m) => m.o.id + '>' + m.i.id).join(',')).join('|'); PLAN.auto.same = sig(other) === sig(PLAN.auto); PLAN.auto.otherTotal = other.total; } catch (er) { PLAN.auto = null; PLAN.msg = 'The auto plan could not be built: ' + er.message; } renderPlanner(); }, 30); return; }
-    if (t.closest('#ap-apply')) { applyAuto(); return; }
     const pf = t.closest('[data-pf]'); if (pf) { PLAN.pf = +pf.dataset.pf; renderPlanner(); return; }
     if (t.closest('#pl-best')) { planBest(); return; }
     const sel = t.closest('[data-sel]'); if (sel) { const id = +sel.dataset.sel; PLAN.sel = PLAN.sel === id ? null : id; PLAN.buying = null; PLAN.msg = ''; renderPlanner(); return; }
@@ -8856,77 +4338,6 @@ ${chips.length ? `<p class="muted fine">Chips played: ${chips.join(' · ')}</p>`
   // ---------- v3.7: Auto plan ----------
   // Beam search over the next 6 gameweeks. Each week: roll, or make the transfers that gain at least the 2.5-pt threshold
   // over the weeks left. Steady never takes a hit; Climber may take up to 2 hits a week when the extra move gains 4 + 2.5 pts.
-  function autoPlan(style) {
-    const A = PLAN.A, P = A.P, CONV = A.CONV || 2.5;
-    const W = A.GWS.slice(0, Math.min(8, A.GWS.length)); const H = W.length;
-    const o = origLine();
-    const V = (e, k) => { let v = 0; for (let j = k; j < H; j++) v += P(e, W[j]); return v; };
-    const pts = (list, g) => { const b = A.bestXIof(list, g); return b.sum + b.cap; };
-    const POOL = {}; [1, 2, 3, 4].forEach((et) => { POOL[et] = BS.elements.filter((c) => c.element_type === et && c.status !== 'u' && c.status !== 'n' && A.rel(c) > 0.35).map((c) => ({ c, v: V(c, 0) })).sort((a, b) => b.v - a.v).slice(0, 45).map((x) => x.c); });
-    const clubsOf = (list) => { const m = {}; list.forEach((x) => (m[x.e.team] = (m[x.e.team] || 0) + 1)); return m; };
-    // Steady: no hits, a move must gain 2.5+ pts, saving a free transfer is valued. Climber: up to 2 hits a week when the extra
-    // move gains 4 + 1 pts, free moves from 1.5 pts, and less value on saving transfers, so it acts sooner and more often.
-    const CL = style === 'climber'; const maxHits = CL ? 2 : 0, B = 48, MIN = CL ? Math.min(1.5, CONV) : CONV, HITGAIN = CL ? 5 : 4 + CONV, BANK = CL ? 0.5 : 1.2;
-    const futureOf = (list, k) => { let v = 0; for (let j = k; j < H; j++) v += pts(list, W[j]); return v; };
-    const key = (st) => st.list.map((x) => x.e.id).sort((a, b) => a - b).join(',') + '|' + st.ft;
-    let beam = [{ list: o.list, bank: A.bank, ft: A.ft, acc: 0, path: [] }];
-    for (let k = 0; k < H; k++) {
-      const g = W[k], next = new Map();
-      const push = (st) => { const kk = key(st); const prev = next.get(kk); if (!prev || prev.acc < st.acc) next.set(kk, st); };
-      beam.forEach((st) => {
-        const have = new Set(st.list.map((x) => x.e.id)), cl = clubsOf(st.list);
-        // single moves worth at least the threshold over the weeks left
-        const singles = [];
-        st.list.forEach((x, idx) => { const vo = V(x.e, k); POOL[x.e.element_type].forEach((c) => {
-          if (have.has(c.id) || c.now_cost > st.bank + x.sell) return; if (c.team !== x.e.team && (cl[c.team] || 0) >= 3) return;
-          const gain = V(c, k) - vo; if (gain >= MIN) singles.push({ idx, x, c, gain }); }); });
-        singles.sort((a, b) => b.gain - a.gain);
-        const top = singles.slice(0, 14);
-        const opts = [[]]; top.forEach((m) => opts.push([m]));
-        for (let i = 0; i < Math.min(9, top.length); i++) for (let j = i + 1; j < Math.min(9, top.length); j++) { const a = top[i], b = top[j]; if (a.idx !== b.idx && a.c.id !== b.c.id) opts.push([a, b]); }
-        if (maxHits >= 2) for (let i = 0; i < Math.min(5, top.length); i++) for (let j = i + 1; j < Math.min(5, top.length); j++) for (let l = j + 1; l < Math.min(5, top.length); l++) { const a = top[i], b = top[j], c2 = top[l]; if (new Set([a.idx, b.idx, c2.idx]).size === 3 && new Set([a.c.id, b.c.id, c2.c.id]).size === 3) opts.push([a, b, c2]); }
-        opts.forEach((mv) => {
-          const n = mv.length, hits = Math.max(0, n - st.ft); if (hits > maxHits) return;
-          if (hits && mv.slice(st.ft).some((m) => m.gain < HITGAIN)) return;
-          const list = st.list.slice(); let bank = st.bank; const cl2 = Object.assign({}, cl); let ok = true;
-          mv.forEach((m) => { bank += m.x.sell - m.c.now_cost; cl2[m.x.e.team]--; cl2[m.c.team] = (cl2[m.c.team] || 0) + 1; list[m.idx] = { e: m.c, sell: m.c.now_cost }; });
-          if (bank < 0 || mv.some((m) => cl2[m.c.team] > 3)) ok = false; if (!ok) return;
-          const wp = pts(list, g) - 4 * hits;
-          const ft = n === 0 ? Math.min(5, st.ft + 1) : Math.min(5, Math.max(0, st.ft - n) + 1);
-          push({ list, bank, ft, acc: st.acc + wp, path: st.path.concat([{ g, moves: mv.map((m) => ({ o: m.x.e, i: m.c, gain: m.gain })), hits, pts: wp, ft: st.ft, bank, list }]) });
-        });
-      });
-      // keep the best states: points so far + what the squad projects for the weeks left + a little for each free transfer kept
-      beam = [...next.values()].map((st) => ({ st, h: st.acc + futureOf(st.list, k + 1) + BANK * Math.min(st.ft - 1, 3) })).sort((a, b) => b.h - a.h).slice(0, B).map((x) => x.st);
-    }
-    const best = beam.sort((a, b) => b.acc - a.acc)[0];
-    if (!best) throw new Error('no valid path found');
-    const base = W.reduce((a, g) => a + pts(o.list, g), 0);
-    // v3.86: best week for Triple Captain and Bench Boost on this path (chips you still have, inside their windows)
-    const chips = []; (A.chipPlans || []).forEach((cp) => { const nm2 = cp.c && cp.c.name; if (nm2 !== '3xc' && nm2 !== 'bboost') return;
-      let bw = null; best.path.forEach((w) => { if (w.g < cp.c.start_event || w.g > cp.c.stop_event) return; const b = A.bestXIof(w.list, w.g); const v = nm2 === '3xc' ? b.cap : b.benchSum; if (!bw || v > bw.v) bw = { g: w.g, v, who: nm2 === '3xc' ? b.xi.slice().sort((x, y) => P(y.e, w.g) - P(x.e, w.g))[0] : null }; });
-      if (bw) chips.push({ name: nm2, ...bw }); });
-    return { style, W, path: best.path, total: best.acc, base, gain: best.acc - base, nT: best.path.reduce((a, w) => a + w.moves.length, 0), hits: best.path.reduce((a, w) => a + w.hits, 0), chips };
-  }
-  function autoHtml(nm) {
-    const R2 = PLAN.auto; const st = (PLAN.autoStyle || 'steady');
-    const head = `<p class="note" style="margin:0 0 8px">Searches thousands of transfer paths for the next ${Math.min(8, PLAN.A.GWS.length)} gameweeks from your real squad, with free transfers banked when that pays. ${st === 'climber' ? `<b>Climber</b> takes a move worth ${Math.min(1.5, PLAN.A.CONV || 2.5)}+ points, and up to 2 hits a week when a move gains 5+ points (more than the 4-point cost); it rolls fewer free transfers.` : `<b>Steady</b> never takes a hit, only makes a move worth ${PLAN.A.CONV || 2.5}+ points over the weeks left, and prefers to roll free transfers.`} Triple Captain and Bench Boost are timed on the chosen path; Wildcard and Free Hit are left to the Chips tab.</p>
-<div class="aprow"><div class="seg"><button type="button" data-apst="steady" class="${st === 'steady' ? 'on' : ''}" title="Never takes a points hit">Steady</button><button type="button" data-apst="climber" class="${st === 'climber' ? 'on' : ''}" title="Up to 2 hits a week when a move clearly pays">Climber</button></div><button class="try" type="button" id="ap-run">${R2 ? 'Generate again' : 'Generate plan'}</button></div>`;
-    if (!R2) return head;
-    if (R2.busy) return head + '<p class="muted"><span class="spin"></span> Searching transfer paths…</p>';
-    const cmpNote = R2.same ? `<p class="note" style="margin:6px 0 0">${st === 'climber' ? 'No hit pays off over these weeks, so Climber found the same plan as Steady.' : 'Climber finds the same plan here: no hit pays off over these weeks.'}</p>` : `<p class="note" style="margin:6px 0 0">${st === 'climber' ? 'Steady' : 'Climber'} would project ${f1(R2.otherTotal)} pts (${R2.otherTotal >= R2.total ? '+' : ''}${f1(R2.otherTotal - R2.total)}).</p>`;
-    return `${head}${cmpNote}<div class="kpis uni apk"><div class="kpi"><small>Projected over ${R2.W.length} GWs</small><b>${f1(R2.total)}</b><span class="${R2.gain >= 0 ? 'up' : 'dn'}">${R2.gain >= 0 ? '+' : ''}${f1(R2.gain)} vs no transfers</span></div><div class="kpi"><small>Transfers</small><b>${R2.nT}</b><span>${R2.hits ? `<span class="dn">${R2.hits} hit${R2.hits > 1 ? 's' : ''} (−${4 * R2.hits})</span>` : 'no hits'}</span></div></div>
-<ol class="aptl">${R2.path.map((w) => `<li><div class="apg"><b>GW${w.g}</b><small>${w.ft} free transfer${w.ft === 1 ? '' : 's'}</small></div><div class="apm">${w.moves.length ? w.moves.map((m) => `<div><span class="mv"><i class="mo">OUT</i>${nm(m.o)}</span><span class="mv"><i class="mi">IN</i>${nm(m.i)}</span> <small class="muted">${money(m.i.now_cost)}</small> <b class="up">+${f1(m.gain)}</b></div>`).join('') + (w.hits ? `<div class="dn" style="font-size:12px">−${4 * w.hits} hit</div>` : '') : '<div class="muted">Roll the free transfer</div>'}</div><div class="app">${f1(w.pts)}<small>pts</small></div></li>`).join('')}</ol>
-${R2.chips && R2.chips.length ? `<div class="apchips">${R2.chips.map((c) => `<span><b>${c.name === '3xc' ? 'Triple Captain' : 'Bench Boost'}: GW${c.g}</b> <small class="muted">${c.name === '3xc' ? `${c.who ? esc(c.who.e.web_name) + ' ' : ''}+${f1(c.v)} pts` : `bench +${f1(c.v)} pts`}</small></span>`).join('')}</div>` : ''}
-<div class="aprow"><button class="try" type="button" id="ap-apply">Apply to planner</button><small class="muted">Replaces the transfers saved for GW${R2.W[0]}–${R2.W[R2.W.length - 1]}. You can still edit any week afterwards.</small></div>`;
-  }
-  function applyAuto() {
-    const R2 = PLAN.auto; if (!R2 || !R2.path) return;
-    pushUndo('Apply auto plan');
-    R2.W.forEach((g) => { delete PLAN.weeks[g]; });
-    R2.path.forEach((w) => { if (w.moves.length) PLAN.weeks[w.g] = { sw: w.moves.map((m) => [m.o.id, m.i.id]) }; });
-    savePlan(); loadWeek(PLAN.A.startGw); PLAN.msg = ''; renderPlanner();
-  }
   function savePlan() {
     try { const all = loadPlans(); if (Object.keys(PLAN.weeks).length) all[PLAN.A.id] = { weeks: PLAN.weeks, at: Date.now() }; else delete all[PLAN.A.id]; localStorage.setItem(PKEY, JSON.stringify(all)); } catch (e) {}
   }
@@ -9047,7 +4458,7 @@ ${R2.chips && R2.chips.length ? `<div class="apchips">${R2.chips.map((c) => `<sp
   }
   function undoStep() {
     const u = UNDO.pop(); if (!u) return;
-    PLAN.weeks = u.weeks; savePlan(); PLAN.wc = null; PLAN.auto = null; loadWeek(u.gw); PLAN.msg = ''; PLAN.undone = u.label; renderPlanner();
+    PLAN.weeks = u.weeks; savePlan(); PLAN.wc = null; loadWeek(u.gw); PLAN.msg = ''; PLAN.undone = u.label; renderPlanner();
   }
   function planInternal(aId, bId) {
     const x = byId(aId), y = byId(bId); if (!x || !y) return;
@@ -9946,77 +5357,6 @@ ${cur && cur.id === r.e.id ? '<span class="pill p-core">Captain</span>' : `<butt
     return list.map(({ c, v, ok }) => { const why = c.now_cost > budget ? `needs ${money(c.now_cost - budget)} more` : (clubs[c.team] || 0) >= 3 ? `3 ${T[c.team].short_name} players already` : '';
       return `<button class="cand ${ok ? '' : 'no'}" type="button" data-buyin="${c.id}"><span class="cn"><b class="kn">${pkit(c)}${esc(c.web_name)}</b> <small>${T[c.team].short_name} · ${money(c.now_cost)} · form ${c.form} · ${c.selected_by_percent}%</small>${why ? `<small class="dn"> · ${why}</small>` : ''}</span><span class="cv"><b>${f1(v)}</b><small class="${v - mine > 0 ? 'up' : 'dn'}">${v - mine > 0 ? '+' : ''}${f1(v - mine)}</small></span></button>`; }).join('') || '<p class="muted">No player matches that search.</p>';
   }
-  // v3.44 points slider: from your team as it is, to the most points the model can find for this gameweek.
-  // Step 0 = your current line-up, step 1 = best 11 + captain, then one extra transfer per step,
-  // each the single swap that adds the most projected points (budget and 3-per-club rules kept).
-  function slidePath() {
-    const A = PLAN.A, P = A.P, g = PLAN.gw, H = PLAN.slH || 1, key = g + '|' + H + '|' + PLAN.enter.map((x) => x.e.id).join(',') + '|' + PLAN.bank0;
-    if (PLAN.slide && PLAN.slide.key === key) return PLAN.slide;
-    const gs = A.GWS.filter((x) => x >= g).slice(0, H), W = (e) => gs.reduce((a, x, i) => a + P(e, x) * Math.pow(0.9, i), 0);
-    const cur = PLAN.enter, curIds = new Set(cur.map((x) => x.e.id)), sellOf = {}; cur.forEach((x) => (sellOf[x.e.id] = x.sell != null ? x.sell : x.e.now_cost));
-    const budget = PLAN.bank0 + cur.reduce((a, x) => a + sellOf[x.e.id], 0);
-    const pool = new Map(cur.map((x) => [x.e.id, x.e]));
-    [1, 2, 3, 4].forEach((t) => BS.elements.filter((e) => e.element_type === t && e.status !== 'u' && e.status !== 'n').sort((a, b) => W(b) - W(a)).slice(0, t === 1 ? 10 : 32).forEach((e) => pool.set(e.id, e)));
-    // exact best squad, starting 11 and captain with at most n transfers (integer programming)
-    const solve = (n) => { const m = { optimize: 'v', opType: 'max', constraints: { cost: { max: budget }, sq1: { equal: 2 }, sq2: { equal: 5 }, sq3: { equal: 5 }, sq4: { equal: 3 }, st: { equal: 11 }, st1: { equal: 1 }, st2: { min: 3, max: 5 }, st3: { min: 2, max: 5 }, st4: { min: 1, max: 3 }, cap: { equal: 1 }, nt: { max: n } }, variables: {}, ints: {} };
-      pool.forEach((e, id) => { const v = W(e), t = e.element_type; m.constraints['t' + e.team] = { max: 3 }; m.constraints['u' + id] = { max: 1 }; m.constraints['l' + id] = { max: 0 }; m.constraints['k' + id] = { max: 0 };
-        m.variables['x' + id] = { v: 0.03 * v, cost: curIds.has(id) ? sellOf[id] : e.now_cost, ['sq' + t]: 1, ['t' + e.team]: 1, ['u' + id]: 1, ['l' + id]: -1, nt: curIds.has(id) ? 0 : 1 };
-        m.variables['s' + id] = { v, st: 1, ['st' + t]: 1, ['l' + id]: 1, ['k' + id]: -1 };
-        m.variables['c' + id] = { v, cap: 1, ['k' + id]: 1 };
-        m.ints['x' + id] = 1; m.ints['s' + id] = 1; m.ints['c' + id] = 1; });
-      const r = LPS().Solve(m); if (!r.feasible) return null; const ids = [...pool.keys()].filter((id) => r['x' + id] > 0.5), xi = ids.filter((id) => r['s' + id] > 0.5), cap = ids.find((id) => r['c' + id] > 0.5);
-      return { ids, xi, cap, pts: xi.reduce((a, id) => a + W(A.E[id]), 0) + W(A.E[cap]), n: ids.filter((id) => !curIds.has(id)).length }; };
-    const baseV = H === 1 ? PLAN.base : (() => { const xi = cur.slice(0, 11); const c = xi.reduce((b, x) => (W(x.e) > W(b.e) ? x : b), xi[0]); return xi.reduce((a, x) => a + W(x.e), 0) + W(c.e); })();
-    const steps = [{ pts: baseV, sol: null, nT: 0 }];
-    let last = -1;
-    for (let n = 0; n <= 15; n++) { const s = solve(n); if (!s) break; if (s.n < n && n > 0) break; if (s.pts < last + 0.1 && n > 0) break; steps.push({ pts: s.pts, sol: s, nT: s.n }); last = s.pts; }
-    // chips (one gameweek only): Triple Captain and Bench Boost on top of the best squad, when you still have them
-    if (H === 1) { const top = steps[steps.length - 1].sol, has = (c) => A.chipPlans.some((x) => x.c.name === c && !x.locked && x.from <= g && x.to >= g);
-      if (top && has('3xc')) steps.push({ pts: top.pts + P(A.E[top.cap], g), sol: top, nT: top.n, chip: '3xc' });
-      if (top && has('bboost')) { const bench = top.ids.filter((id) => !top.xi.includes(id)).reduce((a, id) => a + P(A.E[id], g), 0); steps.push({ pts: steps[steps.length - 1].pts + bench, sol: top, nT: top.n, chip: steps[steps.length - 1].chip === '3xc' ? 'both' : 'bboost' }); } }
-    const free = solve(15); const has2 = (c) => A.chipPlans.some((x) => x.c.name === c && !x.locked && x.from <= g && x.to >= g);
-    const alt = free ? { pts: free.pts, wc: has2('wildcard'), fh: H === 1 && has2('freehit') } : null;
-    PLAN.slide = { key, steps, H, alt }; return PLAN.slide;
-  }
-  function slideApply(k) {
-    const path = slidePath(), st = path.steps[k]; pushUndo('Points slider'); resetWeek();
-    const A = PLAN.A, P = A.P, g0 = PLAN.gw;
-    if (st && st.sol) { const want = new Set(st.sol.ids), outs = PLAN.line.filter((x) => !want.has(x.e.id)), ins = st.sol.ids.filter((id) => !PLAN.line.some((x) => x.e.id === id)).map((id) => A.E[id]);
-      outs.forEach((o) => { const i = ins.findIndex((e) => e.element_type === o.e.element_type); if (i < 0) return; const e = ins.splice(i, 1)[0]; const ix = PLAN.line.indexOf(o); const x = { e, sell: e.now_cost }; PLAN.swaps.push({ o, i: x }); PLAN.line[ix] = x; });
-      const xi = PLAN.line.filter((x) => st.sol.xi.includes(x.e.id)).sort((a, c) => a.e.element_type - c.e.element_type || P(c.e, g0) - P(a.e, g0)), bench = PLAN.line.filter((x) => !st.sol.xi.includes(x.e.id));
-      const bgk = bench.filter((x) => x.e.element_type === 1), bout = bench.filter((x) => x.e.element_type !== 1).sort((a, c) => P(c.e, g0) - P(a.e, g0));
-      PLAN.line = [...xi, ...bgk, ...bout]; PLAN.cap = PLAN.line.find((x) => x.e.id === st.sol.cap) || xi[0]; PLAN.vc = xi.filter((x) => x !== PLAN.cap).sort((a, c) => P(c.e, g0) - P(a.e, g0))[0];
-      if (st.chip) PLAN.chip = st.chip === 'both' ? 'bboost' : st.chip; }
-    PLAN.sel = null; PLAN.buying = null; PLAN.msg = ''; PLAN.slideK = k; renderPlanner(); PLAN.slideSig = planSig(); paintSlide();
-  }
-  let SLDRAG = false;
-  function paintSlide() {
-    const box = R.getElementById('pl-slide'); if (!box) return;
-    box.innerHTML = ''; return; // v3.87: points slider removed
-    if (!PLAN || !PLAN.A || PLAN.gw < PLAN.A.startGw || PLAN.chip === 'wildcard' || PLAN.chip === 'freehit') { box.innerHTML = ''; return; }
-    const path = slidePath(), st = path.steps, max = st.length - 1;
-    const k = PLAN.slideSig && PLAN.slideSig === planSig() ? Math.min(PLAN.slideK || 0, max) : -1;
-    const lab = (i) => { const s = st[i], nT = s.nT || 0, hit = Math.max(0, nT - PLAN.ft0) * 4; return { pts: s.pts, nT, hit, net: s.pts - hit, what: i === 0 ? 'Your team as it is' : (nT ? `${nT} transfer${nT > 1 ? 's' : ''}${hit ? ` · −${hit} hit` : ' · free'}` : 'Best 11 and captain, no transfers') + (s.chip ? ` · ${s.chip === '3xc' ? '+ Triple Captain' : s.chip === 'bboost' ? '+ Bench Boost' : '+ Triple Captain + Bench Boost'}` : '') }; };
-    const A = PLAN.A, P = A.P, cp = (n) => A.chipPlans.find((x) => x.c.name === n);
-    const chipNote = (s) => { if (!s || !s.chip) return ''; const out = []; const bench = s.sol.ids.filter((id) => !s.sol.xi.includes(id)); 
-      if (s.chip === 'bboost' || s.chip === 'both') { const now = bench.reduce((a, id) => a + P(A.E[id], PLAN.gw), 0), c = cp('bboost'); out.push(`Bench Boost +${f1(now)} now${c && c.best && c.best.g !== PLAN.gw ? ` (its best week: GW${c.best.g}, +${f1(c.best.score)})` : ''}`); }
-      if (s.chip === '3xc' || s.chip === 'both') { const now = P(A.E[s.sol.cap], PLAN.gw), c = cp('3xc'); out.push(`Triple Captain +${f1(now)} now${c && c.best && c.best.g !== PLAN.gw ? ` (its best week: GW${c.best.g}, +${f1(c.best.score)})` : ''}`); }
-      return out.join(' · '); };
-    const flagNote = (s) => { if (!s || !s.sol) return ''; const ids = s.chip === 'bboost' || s.chip === 'both' ? s.sol.ids : s.sol.xi; const fl = ids.map((id) => A.E[id]).filter((e) => e.status !== 'a'); return fl.length ? `⚠ Flagged: ${fl.map((e) => e.web_name).join(', ')}` : ''; };
-    const L = lab(Math.max(0, k)); let bn = 0; st.forEach((s, i) => { if (lab(i).net > lab(bn).net + 0.05) bn = i; }); const BN = lab(bn);
-    if (SLDRAG) return;
-    box.innerHTML = `<div class="psl"><div class="psl-h"><b>Points slider · ${path.H === 1 ? 'GW' + PLAN.gw : 'next ' + path.H + ' GWs'}</b><span class="psl-hz"><button type="button" class="${path.H === 1 ? 'on' : ''}" data-slh="1">1 GW</button><button type="button" class="${path.H === 5 ? 'on' : ''}" data-slh="5">5 GWs</button></span><small>${PLAN.A.advN != null && PLAN.gw === PLAN.A.startGw ? `Advice for GW${PLAN.gw}: <b>${PLAN.A.advN ? PLAN.A.advN + ' transfer' + (PLAN.A.advN > 1 ? 's' : '') + (PLAN.A.advHit ? ' (−4 hit)' : '') : 'roll the free transfer'}</b> (Do this now) · ` : ''}slide right to see what more transfers would add</small></div>
-<div class="psl-row"><span class="psl-end"><small>Now</small><b>${f1(st[0].pts)}</b></span><input id="pl-sl" type="range" min="0" max="${max}" step="1" value="${Math.max(0, k)}" aria-label="Projected points slider"><span class="psl-end"><small>Max</small><b>${f1(st[max].pts)}</b></span></div>
-${bn > 0 ? `<div class="psl-bn">Most on this slider after hits: <button type="button" class="psl-best" data-slk="${bn}">${f1(BN.net)} pts</button> <span>(${esc(BN.what)})</span></div>` : ''}
-${(() => { const s = st[Math.max(0, k)], parts = [chipNote(s), flagNote(s)].filter(Boolean); return parts.length && k >= 0 ? `<div class="psl-note">${esc(parts.join(' · '))}</div>` : ''; })()}
-${(() => { const alt = path.alt, maxS = st.filter((s) => !s.chip).pop() || st[0], hit = Math.max(0, (maxS.nT || 0) - PLAN.ft0) * 4; if (!alt || (!alt.wc && !alt.fh) || hit < 12) return '';
-  return `<div class="psl-alt"><b>${hit} pts of hits?</b> <span>${alt.wc ? `A <b>Wildcard</b> gives ${f1(alt.pts)} ${path.H === 1 ? 'this gameweek' : 'over ' + path.H + ' GWs'} with <b>no hits</b>, and keeps your other chips` : `A <b>Free Hit</b> gives ${f1(alt.pts)} this gameweek with no hits`} (the transfers path: ${f1(maxS.pts)} − ${hit} = ${f1(maxS.pts - hit)}).</span><button type="button" class="psl-wc" data-act="chip:${alt.wc ? 'wildcard' : 'freehit'}">Open ${alt.wc ? 'Wildcard' : 'Free Hit'} builder</button></div>`; })()}
-<div class="psl-out" id="pl-slo">${k < 0 ? `<span>Your own plan · slide to replace it</span>` : `<b>${f1(L.pts)} pts</b><span>${L.what}${L.hit ? ` · net ${f1(L.net)}` : ''}</span>`}${(() => { try { const A = PLAN.A, xi = PLAN.line.slice(0, 11).map((x) => x.e.id); const r = A.MODEL4.simulate(PLAN.chip === 'bboost' ? PLAN.line.map((x) => x.e.id) : xi, PLAN.cap && PLAN.cap.e.id, PLAN.gw, { tc: PLAN.chip === '3xc' }); return `<span class="psl-mc" title="Monte Carlo: this team's gameweek played 2,500 times. 8 weeks in 10 land in this range; 1 week in 10 beats ${Math.round(r.p90)}.">likely ${Math.round(r.p10)}–${Math.round(r.p90)} · ceiling ${Math.round(r.p90)}</span>`; } catch (e) { return ''; } })()}</div></div>`;
-  }
-  out.addEventListener('input', (ev) => { if (ev.target.id !== 'pl-sl') return; SLDRAG = true; const k = +ev.target.value; const st = slidePath().steps[k], hit = Math.max(0, (st.nT || 0) - PLAN.ft0) * 4; const o = R.getElementById('pl-slo'); if (o) o.innerHTML = `<b>${f1(st.pts)} pts</b><span>${k === 0 ? 'Your team as it is' : (st.nT ? st.nT + ' transfer' + (st.nT > 1 ? 's' : '') + (hit ? ' · −' + hit + ' hit · net ' + f1(st.pts - hit) : ' · free') : 'No transfers')}${st.chip ? ' · chip' : ''}</span>`; clearTimeout(PLAN.slT); PLAN.slT = setTimeout(() => { slideApply(k); }, 80); });
-  out.addEventListener('click', (ev) => { const h = ev.target.closest && ev.target.closest('[data-slh]'); if (h) { PLAN.slH = +h.dataset.slh; PLAN.slideSig = null; paintSlide(); return; } const b = ev.target.closest && ev.target.closest('[data-slk]'); if (b) slideApply(+b.dataset.slk); });
-  out.addEventListener('change', (ev) => { if (ev.target.id !== 'pl-sl') return; SLDRAG = false; slideApply(+ev.target.value); });
-  out.addEventListener('pointerup', () => { if (SLDRAG) { SLDRAG = false; paintSlide(); } });
   function planBest() {
     const A = PLAN.A, P = A.P, g0 = PLAN.gw; pushUndo('Best 11 players'); const b = A.bestXIof(PLAN.line, g0);
     const xi = b.xi.slice().sort((a, c) => a.e.element_type - c.e.element_type || P(c.e, g0) - P(a.e, g0));
@@ -10090,12 +5430,6 @@ ${hstat}
 <div class="pitch hpitch"><div class="row">${row(1)}</div><div class="row">${row(2)}</div><div class="row">${row(3)}</div><div class="row">${row(4)}</div></div>
 ${bench.length ? `<div class="benchbox hpitch"><div class="ptitle">Bench</div><div class="row">${bench.map(card).join('')}</div></div>` : ''}
 </div><div class="plside"><div class="ptbody"><h3 class="h3" style="margin-top:0">Points per player · GW${g}</h3><div class="tw"><table><thead><tr><th>Player</th><th class="n">Mins</th><th class="n">G</th><th class="n">A</th><th class="n">Bonus</th><th class="n">Pts</th><th class="n">Counted</th></tr></thead><tbody>${sorted.map((r) => `<tr class="${r.x.multiplier ? '' : 'bench'}"><td class="pl"><b>${nm(r.e)}</b><small>${POS[r.e.element_type]} · ${T[r.e.team].short_name}</small></td><td class="n">${r.st.minutes || 0}</td><td class="n">${r.st.goals_scored || 0}</td><td class="n">${r.st.assists || 0}</td><td class="n">${r.st.bonus || 0}</td><td class="n">${r.pts}</td><td class="n"><b>${r.x.multiplier ? r.pts * r.x.multiplier : '<small class="muted">bench</small>'}</b></td></tr>`).join('')}</tbody></table></div></div></div></div>`;
-  }
-  function showSeason(g) {
-    const el = R.getElementById('season-detail'); if (!el || !LAST) return;
-    R.querySelectorAll('[data-sgw]').forEach((x) => x.classList.toggle('on', +x.dataset.sgw === g));
-    el.innerHTML = `<h3 class="h3">Gameweek ${g}</h3><p class="muted">Loading…</p>`;
-    HIST(g).then((d) => { el.innerHTML = `<h3 class="h3">Gameweek ${g}: team and player points</h3>${histHtml(LAST, g, d)}`; el.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
   }
   function planGo(g) {
     const A = PLAN.A, lastG = A.GWS[A.GWS.length - 1], first = A.entry.started_event || 1;
@@ -10584,20 +5918,6 @@ ${(() => { const hb = tuneOn() ? highBeta() : 1, f2 = shrinkHi(fin, cs.length, h
   const ciPreset = () => Object.keys(CI_PRESETS).find((k) => { const q = CI_PRESETS[k]; return q.price === CI.price && q.fx === CI.fx && q.badge === CI.badge && q.star === CI.star && q.code === CI.code; }) || '';
   const CI_ITEMS = [['price', 'Price'], ['badge', 'Penalty / set-piece'], ['star', 'In-form star'], ['code', 'Club code']];
   // An inline bar (it pushes the pitch down instead of floating over it) with a live preview card
-  function infoBar() {
-    let prev = '';
-    try {
-      const x = PLAN.cap || (PLAN.line && PLAN.line[0]);
-      if (x) prev = `<div class="iprev" aria-hidden="true"><div class="chip pc">${jersey(PLAN.A, x.e, { role: 'C', val: `£${(x.e.now_cost / 10).toFixed(1)}m`, sp: spB(x.e), sub: haStrip(PLAN.A, x.e.team, 3, PLAN.gw), strip: 1 })}</div><small>Preview</small></div>`;
-    } catch (e) {}
-    const pills = (arr, attr) => arr.map(([k, l]) => `<button type="button" class="ipill" ${attr}="${k}">${l}</button>`).join('');
-    return `<div class="infobar" id="pl-infopop" hidden>${prev}<div class="ictl">
-<div class="ig"><span>Player art</span><div class="irow">${pills([['real', 'FPL kit'], ['kit', 'Drawn shirt']], 'data-ciart')}</div></div>
-<div class="ig"><span>Quick style</span><div class="irow">${pills([['full', 'Full'], ['compact', 'Compact'], ['minimal', 'Minimal']], 'data-cipre')}</div></div>
-<div class="ig"><span>Show on each player</span><div class="irow">${pills(CI_ITEMS, 'data-ci')}</div></div>
-<div class="ig"><span>Next fixtures</span><div class="irow">${pills([[0, 'Off'], [1, '1'], [2, '2'], [3, '3']], 'data-cifx')}</div></div>
-</div><button class="ix" type="button" id="pl-infox">Done</button></div>`;
-  }
   function applyCI() {
     const box = R.getElementById('planner'); if (!box) return;
     box.classList.toggle('ci-noprice', !CI.price); box.classList.toggle('ci-nofx', CI.fx === 0); box.classList.toggle('ci-nobadge', !CI.badge); box.classList.toggle('ci-nostar', !CI.star); box.classList.toggle('ci-nocode', !CI.code);
@@ -10809,8 +6129,7 @@ ${t.c.slice(1).length ? `<div class="alt">Or: ${t.c.slice(1).map((x) => `${nm(x.
     const TABS = [['do', 'Do this now'], ['targets', 'Targets'], ['diffs', 'Differentials'], ['chips', 'Chips']];
     if (!TABS.some(([k]) => k === PLAN.tab)) PLAN.tab = 'do';
     let body;
-    if (PLAN.tab === 'auto') body = autoHtml(nm);
-    else if (PLAN.tab === 'cap') body = capHtml(g0);
+    if (PLAN.tab === 'cap') body = capHtml(g0);
     else if (PLAN.tab === 'do') body = H.doNow || '<p class="muted">Open Home once to build this week\'s actions.</p>';
     else if (PLAN.tab === 'diffs') body = `<p class="note" style="margin:0 0 8px">Owned by under 10% of managers, playing regularly, ranked by projected points from GW${g0}.</p><div class="stack">${diffCards}</div>`;
     else if (PLAN.tab === 'chips') body = `<div class="chipbox"><div class="chiphd"><b>Chips for GW${g0}</b><small>Tap to plan · tap again to remove · red = not available this week</small></div><div class="chipgrid">${chipBtns}</div></div>${wcPanel(nm)}${chipNote}`;
@@ -10833,7 +6152,7 @@ ${t.c.slice(1).length ? `<div class="alt">Or: ${t.c.slice(1).map((x) => `${nm(x.
 </div>${PLAN.swaps.length ? `<p class="h2hnote"><span class="muted">Head to head for your ${PLAN.swaps.length} planned transfer${PLAN.swaps.length > 1 ? 's' : ''} is on the Fixtures page.</span><button class="try" type="button" data-h2h="1">Open head to head</button></p>` : ''}`;
     box.classList.toggle('sidescroll', PLAN.tab === 'chips' || PLAN.tab === 'do');
     { const pb = box.querySelector('.ptbody'); if (pb) { const narrow = window.innerWidth <= 860 && (PLAN.tab === 'chips' || PLAN.tab === 'do'); pb.style.maxHeight = narrow ? Math.round(window.innerHeight * 0.72) + 'px' : ''; pb.style.overflowY = narrow ? 'auto' : ''; pb.style.overscrollBehavior = narrow ? 'contain' : ''; } }
-    tidyKpis(box); CI_FIXED(); applyCI(); paintSlide(); applyPV();
+    tidyKpis(box); CI_FIXED(); applyCI(); applyPV();
     if (FIXTAB === 'h2h') paintRot();
     const qi = R.getElementById('pl-q'); if (qi && PLAN.q) { qi.focus(); qi.setSelectionRange(qi.value.length, qi.value.length); }
   }
@@ -10958,23 +6277,6 @@ ${t.c.slice(1).length ? `<div class="alt">Or: ${t.c.slice(1).map((x) => `${nm(x.
   // v3.11: Home always fits the panel height on desktop (cards scroll inside themselves)
   function fitHome() { out.style.setProperty('--oh', out.clientHeight + 'px'); }
   window.addEventListener('resize', () => { moveInk(); fitHome(); });
-  // News slider: one story at a time, sliding vertically, with dots
-  let SLT = null;
-  function sliderHtml(slides) {
-    if (!slides.length) return '<p class="muted hnempty">No headlines right now.</p>';
-    return `<div class="slider" data-slider data-i="0"><div class="strack">${slides.map((s) => `<div class="slide"><div class="sph nph">${newsPic(s.it, s.who)}</div><div class="stx"><div><span class="kind k-${s.it.kind}">${{ news: 'News', leak: 'Leak', social: 'Social' }[s.it.kind] || 'News'}</span>${s.who ? `<span class="pill ${s.tone === 'neg' ? 'p-sell' : s.tone === 'pos' ? 'p-live' : 'p-keep'}">${esc(s.who.web_name)}</span>` : ''}</div><a class="stitle" href="${esc(s.it.link)}" target="_blank" rel="noopener">${esc(s.it.title)}</a><small class="muted">${esc(s.it.src)}${s.ago ? ' · ' + s.ago : ''}</small></div></div>`).join('')}</div><div class="sdots">${slides.map((_, i) => `<button type="button" class="${i ? '' : 'on'}" data-dot="${i}" aria-label="Story ${i + 1}"></button>`).join('')}</div></div>`;
-  }
-  function slideTo(sl, i) {
-    const n = sl.querySelectorAll('.slide').length; if (!n) return;
-    i = ((i % n) + n) % n; sl.dataset.i = i;
-    sl.querySelector('.strack').style.transform = `translateY(-${i * 100}%)`;
-    sl.querySelectorAll('.sdots button').forEach((b, k) => b.classList.toggle('on', k === i));
-  }
-  function initSliders() {
-    clearInterval(SLT);
-    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    SLT = setInterval(() => { if (!document.getElementById(PID)) return clearInterval(SLT); R.querySelectorAll('[data-slider]').forEach((sl) => { if (!sl.matches(':hover') && !sl.contains(R.activeElement)) slideTo(sl, +sl.dataset.i + 1); }); }, 5000);
-  }
 
   // ---------- This gameweek vs last ----------
   function gwSection(A) {
@@ -11304,7 +6606,7 @@ ${seasonChart}<p class="muted fine">Click a bar to open that week's team.</p></d
 ${(() => { NEWSC = {}; const h = liveSection(A); SCORES = Object.assign({}, SCORES, NEWSC); return h; })()}
 <section class="s" id="s-squad"><h2>Squad status</h2><p class="sub">Next 5 fixtures by difficulty (green easy, red hard) · H home, A away.</p>
 <div class="tw"><table><thead><tr><th>Player</th><th class="n">Price</th><th class="n">Form</th><th class="n">PPG</th><th class="n">Pts</th><th class="n">xGI/90</th><th class="n">Mins</th><th>Next 5</th><th class="n">GW${g0}</th><th class="n">Next 5</th><th class="n">Net tr.</th><th>Verdict</th></tr></thead><tbody>${squadRows}</tbody></table></div><div class="vleg"><b>Verdict</b><span><span class="pill p-core">Core</span>top 8% of his position for the next 5 GWs: keep</span><span><span class="pill p-keep">Keep</span>fine for now, no clearly better buy</span><span><span class="pill p-up">Upgrade</span>a replacement you can afford gains 2.5–5 pts over 5 GWs</span><span><span class="pill p-sell">Sell</span>a replacement gains 5+ pts over 5 GWs</span><span><span class="pill p-out">Out</span>injured, suspended or not expected to play</span></div></section>
-<section class="s plan3" id="s-planner"><div id="pl-slide"></div><div id="planner"></div></section>
+<section class="s plan3" id="s-planner"><div id="planner"></div></section>
 <section class="s" id="s-news"><h2>News</h2><p class="sub">Premier League only · last 48 h · ${NEWS.ok} of ${NEWS.total} sources read</p>
 <div class="nfq"><input id="nf-q" placeholder="Search any player or club…" autocomplete="off" aria-label="Search news by player or club"></div><div class="nfbar"><div class="seg tabs nfilt" role="tablist">${NF.map(([k, l], i) => `<button type="button" role="tab" class="${i ? '' : 'on'}" aria-selected="${!i}" data-nf="${k}">${l}<i class="nfc"></i></button>`).join('')}</div><label class="wcl">Source <select id="nf-src" aria-label="Source"><option value="">All sources</option>${[...new Set(NEWS.items.map((it) => it.src))].sort().map((s) => `<option value="${esc(s)}">${esc(s)} (${NEWS.items.filter((it) => it.src === s).length})</option>`).join('')}</select></label></div>
 <details class="srcd top"><summary>Sources · ${NEWS.ok} of ${NEWS.total} read</summary><div class="srcs">${srcChips}<span class="${PAST && PAST.s['2024-25'] ? 'on' : ''}" title="Season totals used by the projection model">${PAST && PAST.s['2024-25'] ? '✓' : '✕'} Past seasons 2024/25 · 2023/24 (FPL data archive, GitHub)</span></div><div class="links"><a href="https://x.com/FabrizioRomano" target="_blank" rel="noopener">Fabrizio Romano on X</a><a href="https://x.com/David_Ornstein" target="_blank" rel="noopener">David Ornstein on X</a><a href="https://x.com/OfficialFPL" target="_blank" rel="noopener">Official FPL on X</a></div></details>
@@ -11318,7 +6620,7 @@ ${rotHtml(A)}
 <div class="tw"><table><thead><tr><th class="n">#</th><th>Club</th><th class="n">P</th><th class="n">W</th><th class="n">D</th><th class="n">L</th><th class="n">GD</th><th class="n">Pts</th><th>Last 5</th><th>Next 5</th></tr></thead><tbody>${tableRows}</tbody></table></div>
 <p class="note">Projections are estimates from public FPL data, not guarantees. Run the analyst again after each gameweek: everything reloads live.</p></section>`;
     planInit(A); renderPlanner();
-    showView(VIEW); initSliders();
+    showView(VIEW);
     LASTA = A; idsLoaded(A); refreshLeague(A);
     if (RUNOPT.quiet) out.scrollTop = RUNOPT.top;
     try { priceSnap(); } catch (e) {}
