@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Elevn – FPL assistant
 // @description  Elevn, your Fantasy Premier League assistant: squad, transfers, captain, chips, leagues, news.
-// @version      3.88.0
+// @version      3.89.0
 // @match        https://fantasy.premierleague.com/*
 // @run-at       document-idle
 // @noframes
@@ -19,7 +19,7 @@ if (window.__fplA) return; window.__fplA = 1;
 // Stand-in for the Chrome extension API (no extension id, so alerts use in-panel toasts)
 const chrome = { runtime: { sendMessage() {}, onMessage: { addListener() {} } } };
 const runFplAnalyst = async () => {
-  const ELEVN_VER = '3.88';
+  const ELEVN_VER = '3.89';
   const PID = 'fpl-analyst-root';
   const prev = document.getElementById(PID);
   if (prev) { prev.remove(); return; }
@@ -2964,8 +2964,13 @@ ${cur && cur !== MYID ? `<div class="idact">${isFr ? '' : `<button type="button"
   // the part of a per-match projection above 3 is scaled by beta, fitted (least squares, weighted by players) on the replay's
   // projected-points bands above 3. Rankings don't change (the scaling keeps the order); only the size of big numbers does.
   const tuneOn = () => { try { return localStorage.getItem('fplAnalystCalib') !== 'off'; } catch (e) { return true; } };
-  function highBeta() { const bs = (ACC && ACC.bins) || [], K = 3; let num = 0, den = 0, n = 0; bs.forEach((b) => { if (b.pj <= K) return; num += b.n * (b.pj - K) * (b.ac - K); den += b.n * (b.pj - K) * (b.pj - K); n += b.n; });
-    if (n < 100 || den <= 0) return 1; const v = Math.max(0.6, Math.min(1, num / den)); return v >= 0.97 ? 1 : Math.round(v * 100) / 100; }
+  // v3.89: fitted per position when the replay has enough players above 3 in that position (60+), else for everyone.
+  // Defenders and midfielders projected high came in well under (forwards close to projected), and one factor for
+  // everyone never changed the order, so a defender kept being picked as captain. Per position it can, and in the
+  // GW6-12 replay of 23 real squads (fitted only on earlier weeks) the captain pick rose from 4.3 to 4.9 pts a week.
+  function highBeta(et) { const be = et && ACC && ACC.binsEt && ACC.binsEt[et], nb = (xs) => xs.reduce((a, b) => a + (b.pj > 3 ? b.n : 0), 0);
+    const bs = be && nb(be) >= 60 ? be : (ACC && ACC.bins) || [], K = 3, need = bs === be ? 60 : 100; let num = 0, den = 0, n = 0; bs.forEach((b) => { if (b.pj <= K) return; num += b.n * (b.pj - K) * (b.ac - K); den += b.n * (b.pj - K) * (b.pj - K); n += b.n; });
+    if (n < need || den <= 0) return 1; const v = Math.max(0.6, Math.min(1, num / den)); return v >= 0.97 ? 1 : Math.round(v * 100) / 100; }
   const shrinkHi = (v, nf, hb) => { if (hb >= 1 || !nf) return v; const per = v / nf; return per > 3 ? nf * (3 + (per - 3) * hb) : v; };
   async function runAccuracy(onProgress) {
     const done = BS.events.filter((e) => e.finished).map((e) => e.id);
@@ -3037,10 +3042,12 @@ ${cur && cur !== MYID ? `<div class="idact">${isFr ? '' : `<button type="button"
     });
     // v3.85: reliability: players grouped by projected points, with what they really averaged
     const BIN = [0, 1, 2, 3, 4, 5, 6, 8, 99], bins = BIN.slice(0, -1).map((lo, i) => ({ lo, hi: BIN[i + 1], n: 0, pj: 0, ac: 0 }));
-    perG.forEach(({ preds }) => preds.forEach((x) => { const b = bins.find((q) => x.pm >= q.lo && x.pm < q.hi); if (b) { b.n++; b.pj += x.pm; b.ac += x.actual; } }));
+    const binsE = {}; [1, 2, 3, 4].forEach((t) => (binsE[t] = BIN.slice(0, -1).map((lo, i) => ({ lo, hi: BIN[i + 1], n: 0, pj: 0, ac: 0 }))));
+    perG.forEach(({ preds }) => preds.forEach((x) => { const b = bins.find((q) => x.pm >= q.lo && x.pm < q.hi); if (b) { b.n++; b.pj += x.pm; b.ac += x.actual; } const b2 = binsE[x.et] && binsE[x.et].find((q) => x.pm >= q.lo && x.pm < q.hi); if (b2) { b2.n++; b2.pj += x.pm; b2.ac += x.actual; } }));
+    const binsEt = {}; [1, 2, 3, 4].forEach((t) => (binsEt[t] = binsE[t].filter((b) => b.n >= 5).map((b) => ({ lo: b.lo, hi: b.hi, n: b.n, pj: b.pj / b.n, ac: b.ac / b.n }))));
     const avg = (a) => a.reduce((x, y) => x + y, 0) / (a.length || 1);
     const calib = {}; [1, 2, 3, 4].forEach((et) => { const [pj, ac] = cal[et]; calib[et] = pj > 20 ? Math.max(0.85, Math.min(1.18, ac / pj)) : 1; });
-    const res = { v: 4, at: Date.now(), gws: tests, rows, team: teamRows, calib, bins: bins.filter((b) => b.n >= 10).map((b) => ({ lo: b.lo, hi: b.hi, n: b.n, pj: b.pj / b.n, ac: b.ac / b.n })), mae: avg(errs.model), maeF: avg(errs.fpl), maeForm: avg(errs.form), maePpg: avg(errs.ppg), top5: capOurs / tests.length, top5Form: capForm / tests.length, top5Best: capBest / tests.length };
+    const res = { v: 5, at: Date.now(), gws: tests, rows, team: teamRows, calib, binsEt, bins: bins.filter((b) => b.n >= 10).map((b) => ({ lo: b.lo, hi: b.hi, n: b.n, pj: b.pj / b.n, ac: b.ac / b.n })), mae: avg(errs.model), maeF: avg(errs.fpl), maeForm: avg(errs.form), maePpg: avg(errs.ppg), top5: capOurs / tests.length, top5Form: capForm / tests.length, top5Best: capBest / tests.length };
     // Fixture difficulty: keep FPL's rating alone only if it is clearly better (by more than 0.5%)
     let curM = 'fpl'; try { curM = localStorage.getItem('fplAnalystFdrMode2') || 'fpl'; } catch (e) {}
     // the other rating replaces the one in use only if it is clearly better (by more than 0.5%)
@@ -3065,8 +3072,8 @@ ${cur && cur !== MYID ? `<div class="idact">${isFr ? '' : `<button type="button"
     const bs = R2.bins || [], hi = bs.filter((b) => b.lo >= 5), lo = bs.filter((b) => b.hi <= 2);
     const avgOf = (xs, k) => xs.reduce((a, b) => a + b[k] * b.n, 0) / (xs.reduce((a, b) => a + b.n, 0) || 1);
     const say = hi.length ? `Players projected 5 or more really averaged <b>${avgOf(hi, 'ac').toFixed(1)}</b> (projected ${avgOf(hi, 'pj').toFixed(1)}); players projected under 2 averaged <b>${avgOf(lo, 'ac').toFixed(1)}</b>. Bars level with their line mean the numbers can be taken at face value.` : 'Bars level with their line mean the numbers can be taken at face value.';
-    const hb = highBeta();
-    return `<h4 class="acch">Do projected points come true?</h4><p class="note" style="margin:0 0 6px">${say}${hb < 1 ? ` With Tune-up on, the part of a projection above 3 pts a match is scaled ×${hb.toFixed(2)} (fitted on these bars); the order of players does not change.` : ''}</p>${relChart(bs)}
+    const hbs = [[1, 'GK'], [2, 'DEF'], [3, 'MID'], [4, 'FWD']].map(([t, l]) => [l, highBeta(t)]), anyHb = hbs.some(([, b]) => b < 1);
+    return `<h4 class="acch">Do projected points come true?</h4><p class="note" style="margin:0 0 6px">${say}${anyHb ? ` With Tune-up on, the part of a projection above 3 pts a match is scaled by position, fitted on the replay: ${hbs.map(([l, b]) => `${l} ×${b.toFixed(2)}`).join(', ')}.` : ''}</p>${relChart(bs)}
 <h4 class="acch">Tune-up</h4><p class="note" style="margin:0 0 6px">Players who played scored this much more or less than projected, by position. With tune-up on, every projection is scaled by these (limited to −15% / +18%), together with the accuracy lab's corrections once the lab has confirmed them.</p>
 <div class="calrow">${[[1, 'GK'], [2, 'DEF'], [3, 'MID'], [4, 'FWD']].map(([k, l]) => `<span><small>${l}</small><b class="${(cl[k] || 1) >= 1 ? 'up' : 'dn'}">${pcf(cl[k] || 1)}</b></span>`).join('')}<div class="seg"><button type="button" class="${calOn ? 'on' : ''}" data-cal="on">Tune-up on</button><button type="button" class="${calOn ? '' : 'on'}" data-cal="off">Off</button></div></div>${(() => { const c = labCalGet(); if (!c) return ''; const ff = [[1, 'GK'], [2, 'DEF'], [3, 'MID'], [4, 'FWD']].map(([k, l]) => `${l} ${pcf(c.f[k])}`).join(' · ');
   return `<p class="note" style="margin:6px 0 0">Accuracy lab${c.n ? ` (${c.n} players` : ' ('}${c.gws.length ? `${c.n ? ', ' : ''}GW${c.gws.join(', GW')}` : ''}): ${ff} · ${c.active ? (calOn ? 'in use' : 'not used while tune-up is off') : 'still being checked, not applied yet'}.</p>`; })()}`;
@@ -3689,7 +3696,7 @@ ${chips.length ? `<p class="muted fine">Chips played: ${chips.join(' · ')}</p>`
   let CALIB_BUSY = false;
   function autoCalibrate(A) {
     if (CALIB_BUSY || !BS) return; const last = Math.max(0, ...BS.events.filter((e) => e.finished).map((e) => e.id));
-    if (ACC && ACC.v === 4 && ACC.gws && Math.max(...ACC.gws) >= last) return;
+    if (ACC && ACC.v === 5 && ACC.gws && Math.max(...ACC.gws) >= last) return;
     CALIB_BUSY = true;
     runAccuracy().then(() => { CALIB_BUSY = false; const v = A && A.id; if (v && LASTA === A) run(+v, { quiet: true }); }).catch(() => { CALIB_BUSY = false; });
   }
@@ -3986,7 +3993,7 @@ ${chips.length ? `<p class="muted fine">Chips played: ${chips.join(' · ')}</p>`
       [1, 2, 3, 4].forEach((t) => { if (sp[t] > 20) { CAL4[t] *= Math.pow(sa[t] / sp[t], 0.35); CALN[t]++; } }); });
     [1, 2, 3, 4].forEach((t) => { CAL4[t] = Math.max(0.85, Math.min(1.15, CAL4[t])); });
     BS.elements.forEach((e) => { const c = CAL4[e.element_type]; if (c !== 1) PR[e.id] = PR[e.id].map((v) => v * c); });
-    const HB = calOn ? highBeta() : 1, HBF = {}; if (HB < 1) BS.elements.forEach((e) => { HBF[e.id] = []; PR[e.id] = PR[e.id].map((v, k) => { const w = shrinkHi(v, (fxBy[e.team + '-' + GWS[k]] || []).length, HB); HBF[e.id][k] = v > 0 ? w / v : 1; return w; }); });
+    const HBE = [0, 1, 2, 3, 4].map((t) => (calOn && t ? highBeta(t) : 1)), HBF = {}; if (HBE.some((b) => b < 1)) BS.elements.forEach((e) => { const HB = HBE[e.element_type] || 1; if (HB >= 1) return; HBF[e.id] = []; PR[e.id] = PR[e.id].map((v, k) => { const w = shrinkHi(v, (fxBy[e.team + '-' + GWS[k]] || []).length, HB); HBF[e.id][k] = v > 0 ? w / v : 1; return w; }); });
     // (6) Monte Carlo: play the gameweek many times. Goals against are shared by team-mates, so clean sheets move together.
     const rP = (l) => { if (l <= 0) return 0; let L = Math.exp(-l), k = 0, p = 1; do { k++; p *= Math.random(); } while (p > L && k < 12); return k - 1; };
     const simulate = (ids, capId, g, opt) => { opt = opt || {}; const k = g - startGw, N = opt.n || 2500, mult = opt.tc ? 3 : 2; const out = new Float64Array(N);
@@ -5891,7 +5898,7 @@ ${ps.length ? `<h3 class="psh">Previous seasons</h3><div class="tw"><table><thea
 <div class="pxr sub"><span><b>From his underlying numbers</b><small>his team expects ${avg((c) => c.lf).toFixed(2)} goals per match</small></span><i>${raw.toFixed(2)}</i></div>
 <div class="pxr"><span><b>Form and fixture check</b><small>25% weight on his points per game and form, scaled by fixture difficulty</small></span><i class="${mix - raw >= 0 ? 'up' : 'dn'}">${sg(mix - raw)}</i></div>
 ${Math.abs(c4 - 1) > 0.001 ? `<div class="pxr"><span><b>Tune-up</b><small>${et === 1 ? 'goalkeepers' : et === 2 ? 'defenders' : et === 3 ? 'midfielders' : 'forwards'} ×${c4.toFixed(2)}, from projected vs real points so far</small></span><i class="${fin - mix >= 0 ? 'up' : 'dn'}">${sg(fin - mix)}</i></div>` : ''}
-${(() => { const hb = tuneOn() ? highBeta() : 1, f2 = shrinkHi(fin, cs.length, hb); return Math.abs(f2 - fin) > 0.005 ? `<div class="pxr"><span><b>High-end correction</b><small>the part above 3 pts a match ×${hb.toFixed(2)}: big projections have come in lower than projected</small></span><i class="dn">${sg(f2 - fin)}</i></div><div class="pxr tot"><span><b>Projection</b></span><i>${f2.toFixed(2)}</i></div>` : `<div class="pxr tot"><span><b>Projection</b></span><i>${fin.toFixed(2)}</i></div>`; })()}</div>
+${(() => { const hb = tuneOn() ? highBeta(et) : 1, f2 = shrinkHi(fin, cs.length, hb); return Math.abs(f2 - fin) > 0.005 ? `<div class="pxr"><span><b>High-end correction</b><small>the part above 3 pts a match ×${hb.toFixed(2)}: big ${['', 'goalkeeper', 'defender', 'midfielder', 'forward'][et]} projections have come in lower than projected</small></span><i class="dn">${sg(f2 - fin)}</i></div><div class="pxr tot"><span><b>Projection</b></span><i>${f2.toFixed(2)}</i></div>` : `<div class="pxr tot"><span><b>Projection</b></span><i>${fin.toFixed(2)}</i></div>`; })()}</div>
 <p class="muted fine">Expected values: he scores either 0 or 5+ for a goal, so a single week can land far from this.</p></details>`;
   }
   function closePlayerPage() { const pg = $('#ppage'); if (pg) pg.hidden = true; }

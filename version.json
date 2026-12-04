@@ -1,10 +1,10 @@
 {
-  "version": "3.88",
+  "version": "3.89",
   "date": "2026-12-04",
-  "notes": "Lighter and faster: unused code and styles removed (no visible change); TV label says when the beIN channel number is unavailable.",
+  "notes": "Captain advice: high-end correction fitted per position, so inflated defender and midfielder projections no longer top the captain list",
   "files": {
-    "apk": "dist/Elevn-Android-v3-88.apk",
-    "zip": "dist/Elevn-Chrome-v3-88.zip",
+    "apk": "dist/Elevn-Android-v3-89.apk",
+    "zip": "dist/Elevn-Chrome-v3-89.zip",
     "userscript": "dist/Elevn.user.js"
   }
 }
