@@ -1,6 +1,6 @@
 # Elevn track record
 
-Updated 2026-11-30. Every number here is produced by scripts from public FPL data; nothing is edited by hand.
+Updated 2026-12-04. Every number here is produced by scripts from public FPL data; nothing is edited by hand.
 
 ## Accuracy lab (advice saved before each deadline, scored after)
 
@@ -8,6 +8,7 @@ Updated 2026-11-30. Every number here is produced by scripts from public FPL dat
 |---|---|---|---|---|---|---|---|---|
 | 11 | 22 | 34.2 | 37.6 | 12 / 2 / 8 | 2.2 vs 2.2 | 4.0 vs 0.3 | 2.90 | +1.53 |
 | 12 | 22 | 48.7 | 42.2 | 4 / 1 / 17 | 1.9 vs 5.5 | 0.1 vs 1.7 | 3.06 | +0.95 |
+| 13 | 22 | 50.5 | 48.1 | 11 / 2 / 9 | 4.6 vs 6.6 | 5.1 vs 2.0 | 2.54 | +0.92 |
 
 ## Replay test (GW4–11, re-projected with only what was known before each deadline)
 
