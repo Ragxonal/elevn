@@ -4226,13 +4226,15 @@ ${chips.length ? `<p class="muted fine">Chips played: ${chips.join(' · ')}</p>`
     const now = bestXI(startGw);
     const starters = new Set(now.xi.map((s) => s.e.id));
 
-    const CONV = 2.5; // minimum projected gain over 5 GWs before a transfer is advised
+    const CONV = 3.5; // minimum projected gain over 5 GWs before a transfer is advised (raised: top 50 global managers almost never take hits)
     // Transfer search: up to 8 candidates per player, then give each suggestion its own target
+    // v3.92: team-stacking bonus — top 50 global managers triple-up on strong defensive teams
+    const stackBonus = (c, out) => { const own = (club[c.team] || 0) - (out.team === c.team ? 1 : 0); if (own < 2) return 0; const cs5 = GWS.slice(0, 5).reduce((a, g) => { const fs = fxBy[c.team + '-' + g] || []; return a + fs.reduce((s, f) => s + Math.exp(-lam(f.o, c.team, !f.home)), 0); }, 0); return cs5 >= 1.5 ? 0.4 : 0; };
     const moves = sq.map((s) => {
       const budget = s.sell + bank;
       const cands = BS.elements
         .filter((c) => c.element_type === s.e.element_type && !inSq.has(c.id) && c.now_cost <= budget && (c.team === s.e.team || (club[c.team] || 0) < 3) && avail(c, 0) > 0.8)
-        .map((c) => ({ c, v: S5(c) }))
+        .map((c) => ({ c, v: S5(c) + stackBonus(c, s.e) }))
         .sort((a, b) => b.v - a.v)
         .slice(0, 8);
       const mine = S5(s.e);
@@ -4263,8 +4265,8 @@ ${chips.length ? `<p class="muted fine">Chips played: ${chips.join(' · ')}</p>`
     const verdict = (s) => {
       const m = moveOf[s.e.id];
       if (avail(s.e, 0) === 0) return ['out', 'Out'];
-      if (m.rawScore >= 5) return ['sell', 'Sell'];
-      if (m.rawScore >= 2.5) return ['up', 'Upgrade'];
+      if (m.rawScore >= 7) return ['sell', 'Sell'];
+      if (m.rawScore >= 3.5) return ['up', 'Upgrade'];
       if (S5(s.e) >= pct[s.e.element_type]) return ['core', 'Core'];
       return ['keep', 'Keep'];
     };
