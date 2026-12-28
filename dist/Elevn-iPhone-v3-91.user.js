@@ -3576,8 +3576,8 @@ ${lab.length ? `<div class="kpis uni three"><div class="kpi"><small>Gameweeks sc
   }
   const tvch = (fid, full) => { const ch = (TV[fid] || {}).ch || []; const nums = [...new Set(ch.map((c) => (c.match(/^bein\s*sports?\s*(\d+)$/i) || [])[1]).filter(Boolean))];
     const extra = full ? ch.filter((c) => !/^bein\s*sports?\s*\d+$/i.test(c) && !/connect/i.test(c)).map((c) => c.replace(/^bein\s*(sports?\s*)?/i, '').trim() || c) : [];
-    const lbl = nums.length ? nums.map((n) => 'beIN SPORTS ' + n).join(' / ') : 'beIN SPORTS';
-    return `<span class="tvch" title="${esc(ch.length ? ch.join(', ') : 'beIN SPORTS (Middle East and North Africa). The channel number shows on match day, read from beIN\'s TV guide on this device.')}">📺 <b>${lbl}</b>${nums.length ? '' : ' <small class="muted" style="white-space:nowrap">· no. on match day</small>'}${extra.length ? ` <small class="muted">(${esc(extra.join(', '))})</small>` : ''}</span>`; };
+    const lbl = nums.length ? nums.map((n) => 'beIN SPORTS ' + n).join(' / ') : 'beIN SPORTS 1 / 2 / 3';
+    return `<span class="tvch" title="${esc(ch.length ? ch.join(', ') : 'beIN SPORTS 1, 2 or 3 (Middle East and North Africa)')}">📺 <b>${lbl}</b>${extra.length ? ` <small class="muted">(${esc(extra.join(', '))})</small>` : ''}</span>`; };
   // v3.81: match preview for upcoming games, all from FPL data: table, form, goals, head-to-head, fixture difficulty, players to watch, injuries
   function preMatch(A, f) {
     try {
