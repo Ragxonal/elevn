@@ -1,12 +1,12 @@
 {
-    "version": "3.91",
-    "versionCode": 391,
-    "date": "2026-12-04",
-    "apkUrl": "https://raw.githubusercontent.com/Ragxonal/elevn/main/dist/Elevn-Android-v3-91.apk",
-    "notes": "Free Hit squad stays in its week; beIN channel numbers on match day; bookmaker odds removed; replay tests the shipped app; signed learning loop (off until proven over 6 weeks).",
+    "version": "3.92",
+    "versionCode": 392,
+    "date": "2026-12-28",
+    "apkUrl": "https://raw.githubusercontent.com/Ragxonal/elevn/main/dist/Elevn-Android-v3-92.apk",
+    "notes": "beIN always shows 1/2/3; form-streak bonus; tighter transfers with team-stacking; top-50 patterns.",
     "files": {
-          "apk": "dist/Elevn-Android-v3-91.apk",
-          "zip": "dist/Elevn-Chrome-v3-91.zip",
+          "apk": "dist/Elevn-Android-v3-92.apk",
+          "zip": "dist/Elevn-Chrome-v3-92.zip",
           "userscript": "dist/Elevn.user.js"
     }
 }
