@@ -4003,6 +4003,8 @@ ${chips.length ? `<p class="muted fine">Chips played: ${chips.join(' · ')}</p>`
     // Defensive contribution (2025/26 rule): 2 pts when a defender reaches 10 CBIT, or a midfielder/forward reaches 12 CBIRT, in a match
     const phi = (z) => { const t = 1 / (1 + 0.2316419 * Math.abs(z)), d = 0.3989423 * Math.exp(-z * z / 2); const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274)))); return z > 0 ? 1 - p : p; };
     const dcEV = (e) => { if (e.element_type === 1) return 0; const lam = rate(e).dc * 0.95; if (lam <= 0) return 0; const thr = e.element_type === 2 ? 10 : 12; return 2 * (1 - phi((thr - 0.5 - lam) / Math.sqrt(1.6 * lam))); };
+    // v3.92: form-streak bonus — players on a hot streak (form >= 1.5× position average) get a 10% lift on the formula blend weight
+    const FORM_AVG = [0, 0, 0, 0, 0]; [1, 2, 3, 4].forEach((et) => { const ps = regs.filter((e) => e.element_type === et && +e.form > 0); FORM_AVG[et] = ps.length ? ps.reduce((a, e) => a + +e.form, 0) / ps.length : 3; });
     const base = (e) => {
       const r = rel(e);
       const R2 = rate(e);
@@ -4011,7 +4013,8 @@ ${chips.length ? `<p class="muted fine">Chips played: ${chips.join(' · ')}</p>`
       const under = (2 + xgi * GI[e.element_type] + cs90 * CS[e.element_type] + (e.element_type === 1 ? 0.6 : 0) + MODEL.dc * dcEV(e)) * r;
       // Set pieces: past returns already reflect them, so this is a small extra for the designated taker
       const spBoost = (e.penalties_order === 1 ? 0.3 : e.penalties_order === 2 ? 0.05 : 0) + (e.direct_freekicks_order === 1 ? 0.08 : 0) + (e.corners_and_indirect_freekicks_order === 1 ? 0.1 : 0);
-      return MODEL.wF * +e.form + MODEL.wP * R2.pts * r + MODEL.wU * under + spBoost * r;
+      const streakF = +e.form >= FORM_AVG[e.element_type] * 1.5 ? 1.10 : 1;
+      return (MODEL.wF * +e.form + MODEL.wP * R2.pts * r + MODEL.wU * under + spBoost * r) * streakF;
     };
     // Match news headlines to players (full name, or a distinctive web name)
     const NM = {};
