@@ -1,1 +1,1 @@
-{"gw":18,"first":{},"polls":{},"errors":{},"started":"2026-12-28T20:20:32.007Z"}
+{"gw":18,"first":{},"polls":{"espn":5,"fpl":5,"pl":3},"errors":{"fotmob":5},"started":"2026-12-28T20:20:32.007Z","lastErr":"fotmob: HTTP 403","at":"2026-12-29T19:28:40.989Z"}
