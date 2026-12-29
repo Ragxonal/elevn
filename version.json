@@ -1,12 +1,12 @@
 {
-    "version": "3.92",
-    "versionCode": 392,
-    "date": "2026-12-28",
-    "apkUrl": "https://raw.githubusercontent.com/Ragxonal/elevn/main/dist/Elevn-Android-v3-92.apk",
-    "notes": "beIN always shows 1/2/3; form-streak bonus; tighter transfers with team-stacking; top-50 patterns.",
+    "version": "3.93",
+    "versionCode": 393,
+    "date": "2026-12-29",
+    "apkUrl": "https://raw.githubusercontent.com/Ragxonal/elevn/main/dist/Elevn-Android-v3-93.apk",
+    "notes": "New Top 50 tab (Fixtures): what the top 50 managers picked, bought and sold. Projections now include a small top-50 nudge (max 6%).",
     "files": {
-          "apk": "dist/Elevn-Android-v3-92.apk",
-          "zip": "dist/Elevn-Chrome-v3-92.zip",
-          "userscript": "dist/Elevn.user.js"
+        "apk": "dist/Elevn-Android-v3-93.apk",
+        "zip": "dist/Elevn-Chrome-v3-93.zip",
+        "userscript": "dist/Elevn.user.js"
     }
 }

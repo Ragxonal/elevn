@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Elevn – FPL assistant
 // @description  Elevn, your Fantasy Premier League assistant: squad, transfers, captain, chips, leagues, news.
-// @version      3.92.0
+// @version      3.93.0
 // @match        https://fantasy.premierleague.com/*
 // @run-at       document-idle
 // @noframes
@@ -19,7 +19,7 @@ if (window.__fplA) return; window.__fplA = 1;
 // Stand-in for the Chrome extension API (no extension id, so alerts use in-panel toasts)
 const chrome = { runtime: { sendMessage() {}, onMessage: { addListener() {} } } };
 const runFplAnalyst = async () => {
-  const ELEVN_VER = '3.92';
+  const ELEVN_VER = '3.93';
   const PID = 'fpl-analyst-root';
   const prev = document.getElementById(PID);
   if (prev) { prev.remove(); return; }
@@ -2969,6 +2969,42 @@ ${cur && cur !== MYID ? `<div class="idact">${isFr ? '' : `<button type="button"
   }
   function frozenPaint() { if (!R.getElementById('frz-box')) return; frozenLoad(LASTA).then((rs) => { const b = R.getElementById('frz-box'); if (b) b.innerHTML = frozenHtml(rs); }).catch(() => { const b = R.getElementById('frz-box'); if (b) b.innerHTML = frozenHtml([]); }); }
   // ---------- v3.85: price radar page ----------
+  // v3.93: Top 50 tab. What the top 50 managers overall picked, as totals only (no names), published by the lab after each deadline.
+  const T50 = { data: null, busy: false, err: '', got: 0 }, T50_URL = 'https://raw.githubusercontent.com/Ragxonal/elevn/main/lab/top50.json', T50_K = 'elevnTop50';
+  try { const c = JSON.parse(localStorage.getItem(T50_K) || 'null'); if (c && c.j && c.j.players) { T50.data = c.j; T50.got = c.got || 0; } } catch (e) {}
+  const t50Ensure = () => (T50.data && Date.now() - T50.got < 3 * 36e5 ? Promise.resolve() : T50.busy ? Promise.resolve() : t50Load());
+  async function t50Load() { T50.busy = true;
+    try { let txt; try { const r = await withTimeout(fetch(T50_URL + '?t=' + Math.floor(Date.now() / 36e5), { credentials: 'omit', cache: 'no-store' }), 8000); if (!r.ok) throw new Error('HTTP ' + r.status); txt = await r.text(); }
+      catch (e) { const d = directText(); if (!d) throw e; txt = await withTimeout(d(T50_URL), 9000); }
+      const j = JSON.parse(txt); if (!j || !j.players || !j.last) throw new Error('bad data'); T50.data = j; T50.got = Date.now(); T50.err = ''; try { localStorage.setItem(T50_K, JSON.stringify({ got: T50.got, j })); } catch (e) {} } catch (e) { T50.err = "Couldn't load the top 50 data right now."; }
+    T50.busy = false; if (VIEW === 'fix' && FIXTAB === 'top50') paintRot(); }
+  function top50Html(A) {
+    const head = '<div class="ptl"><h2>Top 50</h2><p class="sub">What the top 50 managers overall picked · totals only, no names · updated after each deadline</p></div>';
+    if (!T50.data || Date.now() - T50.got > 3 * 36e5) { if (!T50.busy && !T50.err) setTimeout(t50Load, 0); }
+    if (!T50.data) { return `${head}<div class="card rdc"><p class="muted">${T50.err ? esc(T50.err) : '<span class="spin"></span> Loading the top 50…'}</p></div>`; }
+    const d = T50.data, L = d.last, n = L.n || 50, T = A.T, mine = new Set(A.sq.map((s) => s.e.id)), pct = (x) => Math.round((x || 0) * 100) + '%';
+    const EB = {}; BS.elements.forEach((e) => (EB[e.id] = e));
+    const ps = Object.entries(d.players).map(([id, p]) => ({ e: EB[id], p, net: (p.tin || 0) - (p.tout || 0) })).filter((x) => x.e);
+    const row = (x, sm, pv) => `<div class="rdr">${pface(x.e)}<div class="nm"><a class="pn" href="#" data-pid="${x.e.id}">${esc(x.e.web_name)}</a>${mine.has(x.e.id) ? '<i class="yb">Yours</i>' : ''}<small>${esc(T[x.e.team].short_name)} · ${money(x.e.now_cost)} · ${sm}</small></div><div class="pv"><b>${pv}</b></div></div>`;
+    const none = (t) => `<p class="muted fine" style="margin:8px 0 0">${t}</p>`;
+    const owned = ps.filter((x) => x.p.own > 0).sort((a, b) => b.p.own - a.p.own || b.p.eo - a.p.eo).slice(0, 7);
+    const buys = ps.filter((x) => x.net > 0).sort((a, b) => b.net - a.net || b.p.tin - a.p.tin).slice(0, 7), sells = ps.filter((x) => x.net < 0).sort((a, b) => a.net - b.net || b.p.tout - a.p.tout).slice(0, 7);
+    const caps = ps.filter((x) => x.p.cap > 0).sort((a, b) => b.p.cap - a.p.cap);
+    const CH = { bboost: 'Bench Boost', '3xc': 'Triple Captain', freehit: 'Free Hit', wildcard: 'Wildcard', manager: 'Assistant Manager' };
+    const chips = Object.entries(L.chips || {}).sort((a, b) => b[1] - a[1]).map(([c, v]) => `${v} ${CH[c] || c}`);
+    const hits = Math.round((L.hitsShare || 0) * n);
+    const k1 = `<div class="kpi"><small>Top captain</small><b>${caps[0] ? `${esc(caps[0].e.web_name)} ${pct(caps[0].p.cap)}` : '–'}</b><span>${caps[1] ? `then ${caps.slice(1, 3).map((x) => `${esc(x.e.web_name)} ${pct(x.p.cap)}`).join(', ')}` : 'of the top 50'}</span></div>`;
+    const k2 = `<div class="kpi"><small>Hits taken</small><b>${hits} of ${n}</b><span>${(+L.avgTransfers || 0).toFixed(1)} transfers each · ${pct(L.rolledShare)} rolled</span></div>`;
+    const k3 = `<div class="kpi"><small>Chips played</small><b>${chips.length ? chips.slice(0, 2).join(', ') : 'None'}</b><span>${pct(L.tripleUpShare)} have 3 players from one club</span></div>`;
+    const css = '<style>.t50r{display:none}.t50s{display:none;gap:6px;margin:0 0 8px}.t50s label{flex:1;text-align:center;padding:7px 4px;border-radius:10px;border:1px solid rgba(255,255,255,.12);font-weight:600;font-size:13px;cursor:pointer}@media (max-width:699px){.t50s{display:flex}.t50w .rdg .rdc{display:none}.t50w .rdc .th{display:none}.t50w .rdc>.rdr:nth-of-type(n+8){display:none}#t50a:checked~.t50s label[for=t50a],#t50b:checked~.t50s label[for=t50b],#t50c:checked~.t50s label[for=t50c]{background:rgba(69,208,143,.16);border-color:#45d08f;color:#45d08f}#t50a:checked~.rdg .t50o,#t50b:checked~.rdg .t50i,#t50c:checked~.rdg .t50x{display:block}}</style>';
+    return `${head}${css}<div class="kpis uni three rdk">${k1}${k2}${k3}</div>
+<div class="t50w"><input class="t50r" type="radio" name="t50v" id="t50a" checked><input class="t50r" type="radio" name="t50v" id="t50b"><input class="t50r" type="radio" name="t50v" id="t50c">
+<div class="t50s" role="group" aria-label="List"><label for="t50a">Owned</label><label for="t50b">Bought</label><label for="t50c">Sold</label></div>
+<div class="rdg"><div class="card rdc t50o"><div class="th"><h3>Most owned</h3><small class="muted">top 50 vs all</small></div>${owned.length ? owned.map((x) => row(x, `all ${pct(x.p.crowd)}${x.p.cap >= 0.05 ? ` · C ${pct(x.p.cap)}` : ''}`, pct(x.p.own))).join('') : none('No picks yet.')}</div>
+<div class="card rdc t50i"><div class="th"><h3>Bought</h3><small class="muted">net in, GW${L.gw}</small></div>${buys.length ? buys.map((x) => row(x, `${x.p.tin} in · ${x.p.tout} out`, '+' + x.net)).join('') : none('No transfers in.')}</div>
+<div class="card rdc t50x"><div class="th"><h3>Sold</h3><small class="muted">net out, GW${L.gw}</small></div>${sells.length ? sells.map((x) => row(x, `${x.p.tin} in · ${x.p.tout} out`, '−' + -x.net)).join('') : none('No transfers out.')}</div></div></div>
+<p class="muted fine">GW${L.gw} teams, read after the deadline · ${d.weeks} week${d.weeks === 1 ? '' : 's'} tracked. Projections include a small nudge from these picks (at most ±6%, fading over five weeks); the lab keeps testing whether it helps.</p>`;
+  }
   function radarHtml(A) {
     const T = A.T, mine = new Set(A.sq.map((s) => s.e.id)), tm = nextUpd().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
     const sellAt = (now, buy) => (now > buy ? buy + Math.floor((now - buy) / 2) : now);
@@ -3888,6 +3924,7 @@ ${chips.length ? `<p class="muted fine">Chips played: ${chips.join(' · ')}</p>`
       let picks = my ? my.picks : pk ? pk.picks : null;
       if (!picks || !picks.length) throw new Error('this team has no squad saved for the current gameweek yet');
       if (!my) picks = await exactSelling(id, entry, hist, picks);
+      await Promise.race([t50Ensure().catch(() => {}), new Promise((r) => setTimeout(r, 2500))]);
       const A = analyse({ id, entry, hist, my, pk, picks });
       A.gwCmp = gwCmp;
       A.form = {}; BS.elements.forEach((e) => (A.form[e.id] = FORM3.map((L) => (L && L[e.id] ? { p: L[e.id].total_points || 0, m: L[e.id].minutes || 0 } : null))));
@@ -4174,6 +4211,12 @@ ${chips.length ? `<p class="muted fine">Chips played: ${chips.join(' · ')}</p>`
         X[i] = x; Y[i] = y; win += x > y ? 1 : x === y ? 0.5 : 0; }
       const qs = (arr) => { const s2 = Array.from(arr).sort((p, q) => p - q); const q = (p) => s2[Math.min(N - 1, Math.floor(p * N))]; return { p10: q(0.1), p50: q(0.5), p90: q(0.9), mean: s2.reduce((p, q2) => p + q2, 0) / N }; };
       return { a: qs(X), b: qs(Y), win: win / N }; };
+    // v3.93: top-50 nudge (lab variant -e). edge = top-50 ownership minus overall, net = their transfers in minus out per manager;
+    //     factor = 1 + 0.06*edge + 0.15*net, capped at +/-6%, fading 0.8 per week ahead. Skipped when the data is over two weeks old.
+    { const T5 = T50.data, T5L = T5 && T5.last;
+      if (T5L && T5L.n && T5L.gw >= startGw - 2) BS.elements.forEach((e) => { const q = T5.players[e.id]; if (!q || !PR[e.id]) return;
+        const cl = (x, m) => Math.max(-m, Math.min(m, x)); const f0 = cl(0.06 * cl((q.own || 0) - (q.crowd || 0), 0.5) + 0.15 * cl(((q.tin || 0) - (q.tout || 0)) / T5L.n, 0.3), 0.06);
+        if (f0) PR[e.id] = PR[e.id].map((v, k) => (v > 0 ? v * (1 + f0 * Math.pow(0.8, k)) : v)); }); }
     const MODEL4 = { ATT, DEF, muH, muA, CAL4, CALN, simulate, COMP, draw1, simPair, LABF, L2on };
     const P = (e, g) => PR[e.id][g - startGw] || 0;
     const S5 = (e) => PR[e.id].slice(0, 5).reduce((a, b) => a + b, 0);
@@ -5366,6 +5409,7 @@ ${(() => { if (!lg.length) return '<p class="muted">Not in any league or cup.</p
     if (FIXTAB === 'stats') return `<section class="s fx2" id="s-fix">${playerStatsHtml(A)}</section>`;
     if (FIXTAB === 'h2h') return `<section class="s fx2" id="s-fix">${cmpHtml(A)}</section>`;
     if (FIXTAB === 'radar') return `<section class="s fx2" id="s-fix">${radarHtml(A)}</section>`;
+    if (FIXTAB === 'top50') return `<section class="s fx2" id="s-fix">${top50Html(A)}</section>`;
     if (FIXTAB === 'acc') return `<section class="s fx2" id="s-fix"><div class="ptl"><h2>Projection accuracy</h2><p class="sub">Past gameweeks replayed with only what was known before each deadline</p></div><div class="card acc" id="acc-card">${accHtml()}</div></section>`;
     return `<section class="s" id="s-fix"><h2>Fixtures</h2><p class="sub">${FIXTAB === 'h2h' ? 'The players you plan to sell next to the players you plan to buy, for the gameweek on screen in the planner.' : FIXTAB === 'ticker' ? 'Easiest runs first · green easy, red hard · tap a club for its rotation partner' : 'Two cheap starters, play whichever has the easier game · lower average is better'}</p>
 <div class="rotctl"><div class="seg" ${FIXTAB === 'h2h' ? 'hidden' : ''}><button type="button" class="${ROT.n === 3 ? 'on' : ''}" data-rotn="3">Next 3</button><button type="button" class="${ROT.n === 6 ? 'on' : ''}" data-rotn="6">Next 6</button><button type="button" class="${ROT.n === 10 ? 'on' : ''}" data-rotn="10">Next 10</button></div>
@@ -6398,7 +6442,7 @@ ${t.c.slice(1).length ? `<div class="alt">Or: ${t.c.slice(1).map((x) => `${nm(x.
   // ---------- Views: dashboard home + one section at a time ----------
   let VIEW = 'home';
   const VIEWS = [['home', 'Home'], ['team', 'My Team'], ['live', 'Live'], ['fix', 'Fixtures'], ['news', 'News']];
-  const SUBS = { team: [['pitch', 'Pitch', 's-planner'], ['list', 'List', 's-squad']], fix: [['ticker', 'Ticker', 's-fix'], ['pairs', 'Pairs', 's-fix'], ['market', 'Market', 's-fix'], ['radar', 'Price radar', 's-fix'], ['stats', 'Player stats', 's-fix'], ['h2h', 'Head to head', 's-fix'], ['acc', 'Accuracy', 's-fix'], ['table', 'Table', 's-table']] };
+  const SUBS = { team: [['pitch', 'Pitch', 's-planner'], ['list', 'List', 's-squad']], fix: [['ticker', 'Ticker', 's-fix'], ['pairs', 'Pairs', 's-fix'], ['market', 'Market', 's-fix'], ['radar', 'Price radar', 's-fix'], ['top50', 'Top 50', 's-fix'], ['stats', 'Player stats', 's-fix'], ['h2h', 'Head to head', 's-fix'], ['acc', 'Accuracy', 's-fix'], ['table', 'Table', 's-table']] };
   const SUBV = { team: 'pitch', fix: 'ticker' };
   const ALIAS = { plan: ['home'], planner: ['team', 'pitch'], squad: ['team', 'list'], table: ['fix', 'table'], gw: ['home'], season: ['home'] };
   function paintRot() { const sec = R.getElementById('s-fix'); if (!sec || !LASTA) return; const tmp = document.createElement('div'); tmp.innerHTML = rotHtml(LASTA); const ne = tmp.firstElementChild; ne.hidden = !(VIEW === 'fix' && SUBV.fix !== 'table'); sec.replaceWith(ne); }
