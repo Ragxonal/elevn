@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Elevn – FPL assistant
 // @description  Elevn, your Fantasy Premier League assistant: squad, transfers, captain, chips, leagues, news.
-// @version      3.93.0
+// @version      3.94.0
 // @match        https://fantasy.premierleague.com/*
 // @run-at       document-idle
 // @noframes
@@ -19,7 +19,7 @@ if (window.__fplA) return; window.__fplA = 1;
 // Stand-in for the Chrome extension API (no extension id, so alerts use in-panel toasts)
 const chrome = { runtime: { sendMessage() {}, onMessage: { addListener() {} } } };
 const runFplAnalyst = async () => {
-  const ELEVN_VER = '3.93';
+  const ELEVN_VER = '3.94';
   const PID = 'fpl-analyst-root';
   const prev = document.getElementById(PID);
   if (prev) { prev.remove(); return; }
@@ -2607,7 +2607,7 @@ ${cur && cur !== MYID ? `<div class="idact">${isFr ? '' : `<button type="button"
   //     The file is applied only when the signature verifies against LABCAL_PUB (WebCrypto). No key yet ('PENDING'), no Ed25519
   //     in this browser, a missing or bad signature all mean "unverified": nothing is corrected, KPIs may still be shown as such.
   //     v1 files (per-position 'f') keep their old behaviour above, unchanged.
-  const LABCAL_PUB = 'J8B20ig4DNie6mEOxOc0lCj4MvPYOV53B8DO+q5V2/E=', LABCAL_SIG_URL = LABCAL_URL + '.sig';
+  const LABCAL_PUB = 'w62j9UU26BUl4rJ5aWaNLJ0eKXTm//B3Qnw1HZl5R+Y=', LABCAL_SIG_URL = LABCAL_URL + '.sig';
   const b64u8 = (x) => Uint8Array.from(atob(String(x).trim()), (c) => c.charCodeAt(0));
   async function labVerify(txt, sig) { try { if (LABCAL_PUB === 'PENDING' || !sig || !(window.crypto && crypto.subtle)) return false;
     const key = await crypto.subtle.importKey('raw', b64u8(LABCAL_PUB), { name: 'Ed25519' }, false, ['verify']);
