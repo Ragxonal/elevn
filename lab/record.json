@@ -1,6 +1,6 @@
 {
  "v": 1,
- "updated": "2026-12-04T15:03:17.085Z",
+ "updated": "2026-12-31T13:06:41.768Z",
  "lab": [
   {
    "gw": 11,
@@ -18,21 +18,6 @@
    "tied": 2
   },
   {
-   "gw": 12,
-   "teams": 22,
-   "actual": 48.68,
-   "advice": 42.23,
-   "proj_mae": 3.06,
-   "proj_bias": 0.95,
-   "cap_rec": 1.95,
-   "cap_act": 5.45,
-   "cap_same": 4,
-   "tr_rec": 0.05,
-   "tr_act": 1.73,
-   "beat": 4,
-   "tied": 1
-  },
-  {
    "gw": 13,
    "teams": 22,
    "actual": 50.55,
@@ -45,6 +30,66 @@
    "tr_rec": 5.14,
    "tr_act": 2,
    "beat": 11,
+   "tied": 2
+  },
+  {
+   "gw": 14,
+   "teams": 23,
+   "actual": 43.78,
+   "advice": 46.57,
+   "proj_mae": 2.19,
+   "proj_bias": 0.26,
+   "cap_rec": 3.39,
+   "cap_act": 4.48,
+   "cap_same": 5,
+   "tr_rec": 5.43,
+   "tr_act": -1.17,
+   "beat": 14,
+   "tied": 1
+  },
+  {
+   "gw": 15,
+   "teams": 23,
+   "actual": 66.74,
+   "advice": 59.48,
+   "proj_mae": 3.36,
+   "proj_bias": -0.64,
+   "cap_rec": 5.83,
+   "cap_act": 8.43,
+   "cap_same": 13,
+   "tr_rec": -5.78,
+   "tr_act": -1.35,
+   "beat": 9,
+   "tied": 2
+  },
+  {
+   "gw": 17,
+   "teams": 23,
+   "actual": 64.35,
+   "advice": 64.22,
+   "proj_mae": 2.87,
+   "proj_bias": -0.15,
+   "cap_rec": 10.7,
+   "cap_act": 9.83,
+   "cap_same": 11,
+   "tr_rec": 2.7,
+   "tr_act": 1.26,
+   "beat": 11,
+   "tied": 3
+  },
+  {
+   "gw": 18,
+   "teams": 23,
+   "actual": 55.91,
+   "advice": 51.48,
+   "proj_mae": 3.32,
+   "proj_bias": -0.05,
+   "cap_rec": 2.52,
+   "cap_act": 3.87,
+   "cap_same": 13,
+   "tr_rec": 2.52,
+   "tr_act": 0.7,
+   "beat": 8,
    "tied": 2
   }
  ],
@@ -202,23 +247,128 @@
  },
  "calib": {
   "f": {
-   "1": 0.883,
-   "2": 0.875,
-   "3": 1.035,
-   "4": 0.85
+   "1": 0.999,
+   "2": 0.909,
+   "3": 1,
+   "4": 0.926
   },
   "raw": {
-   "1": 0.847,
-   "2": 0.837,
-   "3": 1.047,
-   "4": 0.784
+   "1": 0.998,
+   "2": 0.899,
+   "3": 0.999,
+   "4": 0.895
   },
   "gws": [
    11,
-   12,
-   13
+   13,
+   14,
+   15,
+   17,
+   18
   ],
   "active": false
+ },
+ "loop": {
+  "gws": [
+   11,
+   13,
+   14,
+   15,
+   17,
+   18
+  ],
+  "active": false,
+  "gate": {
+   "oosWeeks": 5,
+   "need": 6,
+   "gain": 0.115,
+   "ci90": [
+    0.056,
+    0.174
+   ],
+   "rankDelta": 0.009,
+   "pass": false
+  },
+  "kpi": {
+   "11": {
+    "rank": 0.19,
+    "rankAll": 0.43,
+    "top5": 4,
+    "best5": 10,
+    "capRegret": 6.05,
+    "trRegret": 4.52,
+    "mae": 2.61,
+    "n": 87,
+    "teams": 22,
+    "trN": 33,
+    "scope": "squad players"
+   },
+   "13": {
+    "rank": 0.05,
+    "rankAll": 0.28,
+    "top5": 6.2,
+    "best5": 11.2,
+    "capRegret": 4.64,
+    "trRegret": 4.53,
+    "mae": 2.84,
+    "n": 85,
+    "teams": 22,
+    "trN": 34,
+    "scope": "squad players"
+   },
+   "14": {
+    "rank": 0.24,
+    "rankAll": 0.75,
+    "top5": 8,
+    "best5": 14.6,
+    "capRegret": 6.13,
+    "trRegret": 4.36,
+    "mae": 2.23,
+    "n": 261,
+    "teams": 23,
+    "trN": 36,
+    "scope": "all players"
+   },
+   "15": {
+    "rank": 0.32,
+    "rankAll": 0.72,
+    "top5": 4.6,
+    "best5": 14.8,
+    "capRegret": 9.96,
+    "trRegret": 9.85,
+    "mae": 2.44,
+    "n": 254,
+    "teams": 23,
+    "trN": 39,
+    "scope": "all players"
+   },
+   "17": {
+    "rank": 0.24,
+    "rankAll": 0.73,
+    "top5": 6.4,
+    "best5": 12.4,
+    "capRegret": 0.91,
+    "trRegret": 3.46,
+    "mae": 2.25,
+    "n": 249,
+    "teams": 23,
+    "trN": 35,
+    "scope": "all players"
+   },
+   "18": {
+    "rank": 0.22,
+    "rankAll": 0.71,
+    "top5": 5.6,
+    "best5": 15.4,
+    "capRegret": 11.43,
+    "trRegret": 5.5,
+    "mae": 2.42,
+    "n": 255,
+    "teams": 23,
+    "trN": 36,
+    "scope": "all players"
+   }
+  }
  },
  "note": "Accuracy lab: Elevn saves its advice for a fixed group of real FPL teams before each deadline and scores it once the gameweek is final. Replay: past gameweeks re-projected with only the data known before each deadline."
 }
